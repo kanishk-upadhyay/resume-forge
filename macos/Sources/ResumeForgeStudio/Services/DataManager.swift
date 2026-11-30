@@ -500,13 +500,13 @@ public final class DataManager: ObservableObject {
         NSWorkspace.shared.open(u)
     }
 
-    public func openMailto(app: Application) {
-        guard let u = app.mailtoURL else { return }
+    public func openMailto(app: Application, recipient: String? = nil) {
+        guard let u = app.mailtoURL(recipient: recipient) else { return }
         NSWorkspace.shared.open(u)
     }
 
-    public func openFollowUp(app: Application) {
-        guard let u = app.followUpMailtoURL else { return }
+    public func openFollowUp(app: Application, recipient: String? = nil) {
+        guard let u = app.followUpMailtoURL(recipient: recipient) else { return }
         NSWorkspace.shared.open(u)
     }
 

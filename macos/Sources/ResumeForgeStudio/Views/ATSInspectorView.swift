@@ -14,20 +14,22 @@ public struct ATSInspectorView: View {
         dataManager.currentATSResult
     }
 
-    private var matchScore: Int {
-        atsResult?.match_rate_percent ?? 50
+    private var matchScore: Int? {
+        atsResult?.match_rate_percent
     }
 
     private var scoreGrade: String {
-        if matchScore >= 85 { return "A+ Match" }
-        if matchScore >= 70 { return "A Solid" }
-        if matchScore >= 50 { return "B Average" }
+        guard let score = matchScore else { return "Awaiting Audit" }
+        if score >= 85 { return "A+ Match" }
+        if score >= 70 { return "A Solid" }
+        if score >= 50 { return "B Average" }
         return "C Needs Tuning"
     }
 
     private var scoreColor: Color {
-        if matchScore >= 75 { return .green }
-        if matchScore >= 50 { return .orange }
+        guard let score = matchScore else { return .secondary }
+        if score >= 75 { return .green }
+        if score >= 50 { return .orange }
         return .red
     }
 
@@ -140,16 +142,20 @@ public struct ATSInspectorView: View {
                                 .stroke(Color.secondary.opacity(0.18), lineWidth: 6)
                                 .frame(width: 58, height: 58)
 
-                            Circle()
-                                .trim(from: 0, to: CGFloat(matchScore) / 100.0)
-                                .stroke(scoreColor, style: StrokeStyle(lineWidth: 6, lineCap: .round))
-                                .rotationEffect(.degrees(-90))
-                                .frame(width: 58, height: 58)
+                            if let score = matchScore {
+                                Circle()
+                                    .trim(from: 0, to: CGFloat(score) / 100.0)
+                                    .stroke(scoreColor, style: StrokeStyle(lineWidth: 6, lineCap: .round))
+                                    .rotationEffect(.degrees(-90))
+                                    .frame(width: 58, height: 58)
 
-                            VStack(spacing: 0) {
-                                Text("\(matchScore)%")
+                                Text("\(score)%")
                                     .font(.system(size: 15, weight: .bold, design: .rounded))
                                     .foregroundStyle(scoreColor)
+                            } else {
+                                Text("--")
+                                    .font(.system(size: 15, weight: .bold, design: .rounded))
+                                    .foregroundStyle(.secondary)
                             }
                         }
 
@@ -179,7 +185,7 @@ public struct ATSInspectorView: View {
                                 Text("•")
                                     .font(.caption2)
                                     .foregroundStyle(.secondary)
-                                Text(atsResult?.page_status ?? "Strict 1-Page")
+                                Text(atsResult?.page_status ?? "Pending Audit")
                                     .font(.caption2)
                                     .foregroundStyle(.secondary)
                                     .lineLimit(1)
@@ -257,22 +263,22 @@ public struct ATSInspectorView: View {
                         let pillars = atsResult?.pillars
                         PillarProgressRow(
                             title: "Core Tech Match (40%)",
-                            value: pillars?.core_tech ?? min(100, matchScore + 5),
+                            value: pillars?.core_tech,
                             icon: "cpu"
                         )
                         PillarProgressRow(
                             title: "Domain Vector Fit (30%)",
-                            value: pillars?.domain_relevance ?? max(40, matchScore - 5),
+                            value: pillars?.domain_relevance,
                             icon: "chart.line.uptrend.xyaxis"
                         )
                         PillarProgressRow(
                             title: "Google XYZ Metrics (20%)",
-                            value: pillars?.impact_metrics ?? 85,
+                            value: pillars?.impact_metrics,
                             icon: "target"
                         )
                         PillarProgressRow(
                             title: "Page Budget (10%)",
-                            value: pillars?.page_budget ?? 100,
+                            value: pillars?.page_budget,
                             icon: "doc.plaintext"
                         )
                     }
@@ -480,13 +486,14 @@ public struct ATSInspectorView: View {
 // Mini progress row for the 4-pillar breakdown
 private struct PillarProgressRow: View {
     let title: String
-    let value: Int
+    let value: Int?
     let icon: String
 
     private var barColor: Color {
-        if value >= 80 { return .green }
-        if value >= 60 { return .blue }
-        if value >= 40 { return .orange }
+        guard let val = value else { return .secondary }
+        if val >= 80 { return .green }
+        if val >= 60 { return .blue }
+        if val >= 40 { return .orange }
         return .red
     }
 
@@ -497,9 +504,15 @@ private struct PillarProgressRow: View {
                     .font(.system(size: 10, weight: .medium))
                     .foregroundStyle(.primary)
                 Spacer()
-                Text("\(value)%")
-                    .font(.system(size: 10, weight: .bold, design: .rounded))
-                    .foregroundStyle(barColor)
+                if let val = value {
+                    Text("\(val)%")
+                        .font(.system(size: 10, weight: .bold, design: .rounded))
+                        .foregroundStyle(barColor)
+                } else {
+                    Text("--")
+                        .font(.system(size: 10, weight: .bold, design: .rounded))
+                        .foregroundStyle(.secondary)
+                }
             }
 
             GeometryReader { geo in
@@ -508,9 +521,11 @@ private struct PillarProgressRow: View {
                         .fill(Color.secondary.opacity(0.15))
                         .frame(height: 5)
 
-                    RoundedRectangle(cornerRadius: 3)
-                        .fill(barColor)
-                        .frame(width: geo.size.width * CGFloat(min(100, max(0, value))) / 100.0, height: 5)
+                    if let val = value {
+                        RoundedRectangle(cornerRadius: 3)
+                            .fill(barColor)
+                            .frame(width: geo.size.width * CGFloat(min(100, max(0, val))) / 100.0, height: 5)
+                    }
                 }
             }
             .frame(height: 5)

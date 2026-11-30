@@ -15,20 +15,26 @@ public struct ResumeDiffSheet: View {
         dataManager.currentDiff
     }
 
-    private var currentScore: Int {
-        diff?.ats?.score_before ?? dataManager.currentATSResult?.score ?? 65
+    private var currentScore: Int? {
+        diff?.ats?.score_before ?? dataManager.currentATSResult?.score
     }
 
-    private var projectedScore: Int {
-        diff?.ats?.score_after ?? min(98, max(currentScore + 20, 92))
+    private var projectedScore: Int? {
+        diff?.ats?.score_after
     }
 
-    private var scoreDelta: Int {
-        diff?.ats?.score_delta ?? (projectedScore - currentScore)
+    private var scoreDelta: Int? {
+        if let d = diff?.ats?.score_delta {
+            return d
+        }
+        if let proj = projectedScore, let cur = currentScore {
+            return proj - cur
+        }
+        return nil
     }
 
-    private var pageBudget: Int {
-        diff?.ats?.page_budget_after ?? 100
+    private var pageBudget: Int? {
+        diff?.ats?.page_budget_after
     }
 
     private var addedProjects: [ProjectDiffItem] {
@@ -147,10 +153,17 @@ public struct ResumeDiffSheet: View {
                                 Text("Current Match")
                                     .font(.caption2)
                                     .foregroundStyle(.secondary)
-                                Text("\(currentScore)%")
-                                    .font(.title)
-                                    .fontWeight(.bold)
-                                    .foregroundStyle(currentScore >= 75 ? .green : .orange)
+                                if let cur = currentScore {
+                                    Text("\(cur)%")
+                                        .font(.title)
+                                        .fontWeight(.bold)
+                                        .foregroundStyle(cur >= 75 ? .green : .orange)
+                                } else {
+                                    Text("--")
+                                        .font(.title)
+                                        .fontWeight(.bold)
+                                        .foregroundStyle(.secondary)
+                                }
                             }
 
                             Image(systemName: "arrow.right")
@@ -161,27 +174,51 @@ public struct ResumeDiffSheet: View {
                                 Text(dataManager.isDiffPreview ? "Projected Match" : "Boosted Match")
                                     .font(.caption2)
                                     .foregroundStyle(.secondary)
-                                Text("\(projectedScore)%")
-                                    .font(.title)
-                                    .fontWeight(.bold)
-                                    .foregroundStyle(.green)
+                                if let proj = projectedScore {
+                                    Text("\(proj)%")
+                                        .font(.title)
+                                        .fontWeight(.bold)
+                                        .foregroundStyle(.green)
+                                } else {
+                                    Text("--")
+                                        .font(.title)
+                                        .fontWeight(.bold)
+                                        .foregroundStyle(.secondary)
+                                }
                             }
 
                             Spacer()
 
                             VStack(alignment: .trailing, spacing: 4) {
-                                Text("+\(scoreDelta)% ATS Boost")
-                                    .font(.caption)
-                                    .fontWeight(.bold)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 4)
-                                    .background(Color.green.opacity(0.18))
-                                    .foregroundStyle(.green)
-                                    .cornerRadius(6)
+                                if let delta = scoreDelta {
+                                    Text("\(delta >= 0 ? "+" : "")\(delta)% ATS Delta")
+                                        .font(.caption)
+                                        .fontWeight(.bold)
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 4)
+                                        .background(delta >= 0 ? Color.green.opacity(0.18) : Color.orange.opacity(0.18))
+                                        .foregroundStyle(delta >= 0 ? .green : .orange)
+                                        .cornerRadius(6)
+                                } else {
+                                    Text("Analyzing Diff...")
+                                        .font(.caption)
+                                        .fontWeight(.medium)
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 4)
+                                        .background(Color.secondary.opacity(0.12))
+                                        .foregroundStyle(.secondary)
+                                        .cornerRadius(6)
+                                }
 
-                                Text("Strict 1-Page Budget: \(pageBudget)% Capacity")
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
+                                if let budget = pageBudget {
+                                    Text("Strict 1-Page Budget: \(budget)% Capacity")
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                } else {
+                                    Text("1-Page Budget: Calculating...")
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                }
                             }
                         }
                         .padding(14)
@@ -405,9 +442,15 @@ public struct ResumeDiffSheet: View {
                                 .fontWeight(.semibold)
 
                             HStack(spacing: 20) {
-                                Label("1-Page Budget: \(pageBudget)%", systemImage: "checkmark.circle.fill")
-                                    .font(.caption)
-                                    .foregroundStyle(.green)
+                                if let budget = pageBudget {
+                                    Label("1-Page Budget: \(budget)%", systemImage: "checkmark.circle.fill")
+                                        .font(.caption)
+                                        .foregroundStyle(.green)
+                                } else {
+                                    Label("1-Page Budget: Calculating...", systemImage: "clock")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
                                 Label("Zero Hallucinated Work", systemImage: "lock.shield.fill")
                                     .font(.caption)
                                     .foregroundStyle(.purple)

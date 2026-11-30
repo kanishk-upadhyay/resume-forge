@@ -436,7 +436,7 @@ public struct GitHubRepoDetailView: View {
                                 .fontWeight(.bold)
                                 .foregroundStyle(.blue)
 
-                            Text("This repository is dynamically evaluated by the ATS Tailor Engine against active job descriptions. When low-level systems, device drivers, or Linux concurrency skills are required, this project's bullets are prioritized to guarantee 100% technical keyword coverage within the strict 52-line single page budget.")
+                            Text(alignmentDescription(for: repo))
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                                 .lineSpacing(2)
@@ -467,6 +467,27 @@ public struct GitHubRepoDetailView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color(NSColor.underPageBackgroundColor))
         }
+    }
+
+    private func alignmentDescription(for repo: GitHubRepo) -> String {
+        let cat = (repo.category ?? "").lowercased()
+        let name = repo.repo.lowercased()
+        if repo.isFork {
+            return "This upstream contribution is prioritized by the ATS Tailor Engine when target roles emphasize production-scale monorepo collaboration, code reviews, and enterprise CI/CD workflows."
+        }
+        if cat.contains("system") || cat.contains("driver") || name.contains("tether") || name.contains("soc") || name.contains("core") {
+            return "This systems project is dynamically prioritized when target roles require low-level C++, device driver architecture, POSIX concurrency, or performance optimization within the strict 1-page budget."
+        }
+        if cat.contains("fullstack") || cat.contains("web") || cat.contains("app") || name.contains("spend") || name.contains("pokedex") {
+            return "This web and full-stack repository is prioritized when openings demand reactive TypeScript/React architectures, API design, database schemas, and responsive user interfaces."
+        }
+        if cat.contains("vision") || cat.contains("ai") || cat.contains("ml") {
+            return "This computer vision & AI project is prioritized when postings call for machine learning inference, real-time spatial pipelines, telemetry streams, and edge deployment."
+        }
+        if cat.contains("backend") || cat.contains("tool") || cat.contains("compiler") || name.contains("resume") || name.contains("blogs") {
+            return "This backend and compiler tooling repository is prioritized when roles require high-throughput service design, parsing engines, automated testing, and developer infrastructure."
+        }
+        return "This repository is dynamically evaluated by the ATS Tailor Engine against active job descriptions to match relevant technical keywords and proven production accomplishments."
     }
 
     private func formatDate(_ dateStr: String) -> String {

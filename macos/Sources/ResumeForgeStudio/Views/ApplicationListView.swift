@@ -114,8 +114,13 @@ private struct ApplicationRow: View {
                 HStack(spacing: 4) {
                     Image(systemName: "clock.badge.exclamationmark")
                         .font(.system(size: 9))
-                    Text("⚠️ \(app.daysSinceApplied ?? 7)d follow-up due")
-                        .font(.system(size: 10, weight: .bold))
+                    if let days = app.daysSinceApplied {
+                        Text("⚠️ \(days)d follow-up due")
+                            .font(.system(size: 10, weight: .bold))
+                    } else {
+                        Text("⚠️ Follow-up due")
+                            .font(.system(size: 10, weight: .bold))
+                    }
                 }
                 .foregroundStyle(.orange)
                 .padding(.horizontal, 5)

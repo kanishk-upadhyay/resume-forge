@@ -188,7 +188,30 @@ public struct Application: Identifiable, Codable, Hashable {
         }
     }
 
-    public var mailtoURL: URL? {
+    public var extractedContactEmail: String? {
+        if let n = notes, !n.isEmpty {
+            let pattern = "[A-Z0-9a-z._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}"
+            if let regex = try? NSRegularExpression(pattern: pattern) {
+                let range = NSRange(n.startIndex..<n.endIndex, in: n)
+                if let match = regex.firstMatch(in: n, range: range),
+                   let r = Range(match.range, in: n) {
+                    return String(n[r])
+                }
+            }
+        }
+        return nil
+    }
+
+    public var guessedCareerEmail: String {
+        let clean = company.lowercased().filter { $0.isLetter }
+        return "careers@\(clean.isEmpty ? "company" : clean).com"
+    }
+
+    public var hasVerifiedContactEmail: Bool {
+        extractedContactEmail != nil
+    }
+
+    public func mailtoURL(recipient: String? = nil) -> URL? {
         let subject = "SWE Intern 2027 / Kanishk Upadhyay (GitLab & Open Source Contributor)"
         let body = """
         Hi \(company) team,
@@ -213,7 +236,7 @@ public struct Application: Identifiable, Codable, Hashable {
 
         var components = URLComponents()
         components.scheme = "mailto"
-        components.path = "careers@\(company.lowercased().filter { $0.isLetter }).com"
+        components.path = recipient ?? extractedContactEmail ?? ""
         components.queryItems = [
             URLQueryItem(name: "subject", value: subject),
             URLQueryItem(name: "body", value: body)
@@ -221,9 +244,9 @@ public struct Application: Identifiable, Codable, Hashable {
         return components.url
     }
 
-    public var followUpMailtoURL: URL? {
+    public func followUpMailtoURL(recipient: String? = nil) -> URL? {
         let subject = "Following up: \(role) application / Kanishk Upadhyay (SWE Intern 2027)"
-        let dateAppliedStr = date_applied ?? "last week"
+        let dateAppliedStr = date_applied ?? "recently"
         let body = """
         Hi \(company) recruiting team,
 
@@ -245,7 +268,7 @@ public struct Application: Identifiable, Codable, Hashable {
         """
         var components = URLComponents()
         components.scheme = "mailto"
-        components.path = "careers@\(company.lowercased().filter { $0.isLetter }).com"
+        components.path = recipient ?? extractedContactEmail ?? ""
         components.queryItems = [
             URLQueryItem(name: "subject", value: subject),
             URLQueryItem(name: "body", value: body)

@@ -7,6 +7,8 @@ public struct ApplicationDetailView: View {
     @ObservedObject private var dataManager = DataManager.shared
     @ObservedObject private var calendarManager = CalendarManager.shared
     @State private var showingDeadlineSheet = false
+    @State private var showingEmailSheet = false
+    @State private var isFollowUpEmail = false
     @State private var calendarSyncSuccess = false
 
     public init(app: Application?) {
@@ -121,18 +123,28 @@ public struct ApplicationDetailView: View {
                         // Ghosting Sentinel Pill (if APPLIED >= 7 days)
                         if app.isGhosting {
                             HStack(spacing: 5) {
-                                Text("👻 \(app.daysSinceApplied ?? 7)d ghosting")
-                                    .font(.caption2)
-                                    .fontWeight(.semibold)
-                                    .foregroundStyle(.orange)
+                                if let days = app.daysSinceApplied {
+                                    Text("👻 \(days)d ghosting")
+                                        .font(.caption2)
+                                        .fontWeight(.semibold)
+                                        .foregroundStyle(.orange)
+                                } else {
+                                    Text("👻 Ghosting alert")
+                                        .font(.caption2)
+                                        .fontWeight(.semibold)
+                                        .foregroundStyle(.orange)
+                                }
 
-                                Button(action: { dataManager.openFollowUp(app: app) }) {
+                                Button(action: {
+                                    isFollowUpEmail = true
+                                    showingEmailSheet = true
+                                }) {
                                     Image(systemName: "paperplane.fill")
                                         .font(.system(size: 9))
                                         .foregroundStyle(.orange)
                                 }
                                 .buttonStyle(.plain)
-                                .help("Open follow-up email in default mail client")
+                                .help("Open follow-up email composer")
                             }
                             .padding(.horizontal, 8)
                             .padding(.vertical, 4)
@@ -166,12 +178,15 @@ public struct ApplicationDetailView: View {
 
                         // Secondary Action Buttons Group
                         HStack(spacing: 6) {
-                            Button(action: { dataManager.openMailto(app: app) }) {
+                            Button(action: {
+                                isFollowUpEmail = false
+                                showingEmailSheet = true
+                            }) {
                                 Label("Pitch Email", systemImage: "paperplane")
                                     .font(.caption)
                             }
                             .buttonStyle(.bordered)
-                            .help("Draft 1-click recruiter pitch email")
+                            .help("Draft recruiter pitch email with verified recipient check")
 
                             if let pdf = app.resume_used, !pdf.isEmpty {
                                 Button(action: { dataManager.revealPDF(path: pdf) }) {
@@ -260,6 +275,9 @@ public struct ApplicationDetailView: View {
             }
             .sheet(isPresented: $showingDeadlineSheet) {
                 DeadlinePickerSheet(application: app, isPresented: $showingDeadlineSheet)
+            }
+            .sheet(isPresented: $showingEmailSheet) {
+                RecruiterEmailSheet(application: app, isFollowUp: isFollowUpEmail, isPresented: $showingEmailSheet)
             }
         } else {
             VStack(spacing: 12) {
