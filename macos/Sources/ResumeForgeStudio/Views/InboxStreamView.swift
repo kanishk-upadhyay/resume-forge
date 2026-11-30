@@ -146,6 +146,9 @@ struct InboxEmailCard: View {
 
                 if let appId = email.app_id, let matched = dataManager.applications.first(where: { $0.id == appId || $0.company.lowercased() == email.company.lowercased() }) {
                     Button(action: {
+                        dataManager.selectedFilter = "ALL"
+                        dataManager.selectedCategory = "ALL"
+                        dataManager.searchText = ""
                         dataManager.selectApplication(matched)
                         dataManager.selectedTab = "APPLICATIONS"
                     }) {
