@@ -26,3 +26,5 @@ share/python-wheels/
 latest_resume.pdf
 /tmp/
 output/
+.venv/
+uv.lock

@@ -213,7 +213,12 @@ public struct ATSInspectorView: View {
                         .help("Injects missing technical skills & best GitHub projects in < 2s")
 
                         HStack(spacing: 8) {
-                            Button(action: { showingDiffSheet = true }) {
+                            Button(action: {
+                                showingDiffSheet = true
+                                Task {
+                                    await dataManager.fetchResumeDiff(for: app)
+                                }
+                            }) {
                                 HStack(spacing: 4) {
                                     Image(systemName: "arrow.triangle.swap")
                                     Text("Review Diff")

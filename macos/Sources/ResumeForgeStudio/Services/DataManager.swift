@@ -22,6 +22,10 @@ public final class DataManager: ObservableObject {
     @Published public var statusMessage: String? = nil
     @Published public var errorMessage: String? = nil
     @Published public var currentATSResult: ATSResult? = nil
+    @Published public var currentDiff: ResumeDiffData? = nil
+    @Published public var isDiffPreview: Bool = false
+    @Published public var isLoadingDiff: Bool = false
+    @Published public var diffTerminalOutput: String? = nil
     @Published public var inboxFeed: [InboxEmail] = []
     @Published public var githubRepos: [GitHubRepo] = []
     @Published public var selectedRepo: GitHubRepo? = nil
@@ -314,6 +318,37 @@ public final class DataManager: ObservableObject {
             self.inboxFeed = decoded.feed
         } catch {
             // Non-critical
+        }
+    }
+
+    public func fetchResumeDiff(for app: Application) async {
+        await MainActor.run {
+            self.isLoadingDiff = true
+        }
+        defer {
+            Task { @MainActor in
+                self.isLoadingDiff = false
+            }
+        }
+        let endpoint = baseURL.appendingPathComponent("api/resume/diff")
+        var request = URLRequest(url: endpoint)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        let payload = ["id": app.id]
+        guard let httpBody = try? JSONSerialization.data(withJSONObject: payload) else { return }
+        request.httpBody = httpBody
+
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { return }
+            let decoded = try JSONDecoder().decode(ResumeDiffResponse.self, from: data)
+            await MainActor.run {
+                self.currentDiff = decoded.diff
+                self.isDiffPreview = decoded.is_preview ?? false
+                self.diffTerminalOutput = decoded.terminal
+            }
+        } catch {
+            print("Failed to fetch resume diff: \(error)")
         }
     }
 

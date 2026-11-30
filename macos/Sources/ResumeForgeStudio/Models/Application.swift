@@ -334,3 +334,58 @@ public struct InboxEmail: Identifiable, Codable, Hashable {
     public let date: String
     public let reason: String?
 }
+
+// MARK: - Structural Resume Diff Models
+
+public struct BulletDiffItem: Codable, Hashable {
+    public let status: String
+    public let old: String?
+    public let `new`: String?
+}
+
+public struct WorkDiffItem: Codable, Hashable {
+    public let name: String
+    public let status: String
+    public let old_position: String?
+    public let new_position: String?
+    public let bullets: [BulletDiffItem]?
+}
+
+public struct ProjectDiffItem: Codable, Hashable {
+    public let name: String
+    public let status: String
+    public let old_keywords: [String]?
+    public let new_keywords: [String]?
+    public let bullets: [BulletDiffItem]?
+}
+
+public struct OpenSourceDiffItem: Codable, Hashable {
+    public let project: String
+    public let status: String
+    public let bullets: [BulletDiffItem]?
+}
+
+public struct ATSDiffMetrics: Codable, Hashable {
+    public let score_before: Int?
+    public let score_after: Int?
+    public let score_delta: Int?
+    public let page_budget_before: Int?
+    public let page_budget_after: Int?
+}
+
+public struct ResumeDiffData: Codable, Hashable {
+    public let work: [WorkDiffItem]?
+    public let projects: [ProjectDiffItem]?
+    public let open_source: [OpenSourceDiffItem]?
+    public let skills_added: [String: [String]]?
+    public let skills_removed: [String: [String]]?
+    public let ats: ATSDiffMetrics?
+}
+
+public struct ResumeDiffResponse: Codable {
+    public let status: String
+    public let is_preview: Bool?
+    public let diff: ResumeDiffData?
+    public let terminal: String?
+    public let message: String?
+}
