@@ -25,6 +25,7 @@ let currentResume = {
 
 let currentZoom = 1.0;
 let currentTemplate = "cern";
+let currentPaperSize = "letter";
 
 document.addEventListener("DOMContentLoaded", async () => {
   setupThemeToggle();
@@ -100,18 +101,20 @@ function setupSliders() {
 function setupTemplateSelector() {
   const selTmpl = document.getElementById("sel-template");
   const selTmplDesign = document.getElementById("sel-template-design");
+  const selPaperSize = document.getElementById("sel-paper-size");
+
+  function updatePaperClass() {
+    const paper = document.getElementById("resume-paper");
+    if (paper) {
+      paper.className = `paper template-${currentTemplate} paper-${currentPaperSize}`;
+    }
+  }
 
   function onTemplateChange(tmpl) {
     currentTemplate = tmpl;
     if (selTmpl) selTmpl.value = tmpl;
     if (selTmplDesign) selTmplDesign.value = tmpl;
-
-    // Apply template preset class to paper
-    const paper = document.getElementById("resume-paper");
-    if (paper) {
-      paper.className = `paper template-${tmpl}`;
-    }
-
+    updatePaperClass();
     renderPreview();
   }
 
@@ -120,6 +123,13 @@ function setupTemplateSelector() {
   }
   if (selTmplDesign) {
     selTmplDesign.addEventListener("change", (e) => onTemplateChange(e.target.value));
+  }
+  if (selPaperSize) {
+    selPaperSize.addEventListener("change", (e) => {
+      currentPaperSize = e.target.value === "a4" ? "a4" : "letter";
+      updatePaperClass();
+      renderPreview();
+    });
   }
 }
 
@@ -138,6 +148,7 @@ function setupActionButtons() {
         body: JSON.stringify({
           resume: currentResume,
           template: currentTemplate,
+          paper_size: currentPaperSize,
           font_size: parseFloat(document.getElementById("range-font-size").value),
           line_height: parseFloat(document.getElementById("range-line-height").value),
           margin: parseFloat(document.getElementById("range-margin").value)

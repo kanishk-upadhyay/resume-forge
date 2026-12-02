@@ -9,7 +9,9 @@ public struct SidebarView: View {
         ("APPLIED", "paperplane.fill", Color.purple),
         ("OA_PENDING", "hourglass", Color.orange),
         ("INTERVIEWING", "person.2.wave.2.fill", Color.green),
-        ("REJECTED", "xmark.circle.fill", Color.red)
+        ("OFFER", "trophy.fill", Color.yellow),
+        ("REJECTED", "xmark.circle.fill", Color.red),
+        ("EXPIRED", "clock.badge.xmark", Color.gray)
     ]
 
     private let categories = [
@@ -133,23 +135,23 @@ public struct SidebarView: View {
                 }
 
                 if let msg = dataManager.statusMessage {
-                    let isError = msg.contains("Error") || msg.contains("failed") || msg.contains("❌")
+                    let isError = msg.contains("Error") || msg.contains("failed") || msg.contains("Failed")
                     Text(msg)
                         .font(.caption2)
-                        .foregroundStyle(isError ? Color.red : Color.green)
-                        .lineLimit(1)
+                        .foregroundStyle(isError ? Color.red : Color.secondary)
+                        .lineLimit(2)
                 }
 
                 Button(action: {
                     Task { await dataManager.triggerScout() }
                 }) {
-                    HStack {
+                    HStack(spacing: 5) {
                         if dataManager.isScouting {
                             ProgressView().scaleEffect(0.6)
                         } else {
-                            Image(systemName: "bolt.fill")
+                            Image(systemName: "dot.radiowaves.left.and.right")
                         }
-                        Text("Scout New Roles Now")
+                        Text(dataManager.isScouting ? "Scouting..." : "Scout New Roles")
                             .fontWeight(.medium)
                     }
                     .frame(maxWidth: .infinity)

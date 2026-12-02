@@ -221,6 +221,7 @@ class StudioRequestHandler(http.server.SimpleHTTPRequestHandler):
         resume_dict = req_data.get("resume", {})
         template = req_data.get("template", "cern")
         doc_type = req_data.get("doc_type", "resume")
+        paper_size = req_data.get("paper_size", "letter")
         data = ResumeData.from_dict(resume_dict)
         font_size = float(req_data.get("font_size", 10.0))
         line_height = float(req_data.get("line_height", 1.25))
@@ -250,7 +251,8 @@ class StudioRequestHandler(http.server.SimpleHTTPRequestHandler):
                 font_size_pt=font_size,
                 line_height=line_height,
                 margin_in=margin,
-                auto_fit=True
+                auto_fit=True,
+                paper_size=paper_size
             )
 
         if success and output_pdf.exists():

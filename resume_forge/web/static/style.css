@@ -498,6 +498,11 @@ input[type="range"] {
   position: relative;
 }
 
+.paper.paper-a4 {
+  width: 210mm;
+  min-height: 297mm;
+}
+
 .page-break-line {
   width: 8.5in;
   border-top: 2px dashed rgba(239, 68, 68, 0.6);

@@ -157,6 +157,7 @@ public struct ResumeDiffSheet: View {
                                     Text("\(cur)%")
                                         .font(.title)
                                         .fontWeight(.bold)
+                                        .monospacedDigit()
                                         .foregroundStyle(cur >= 75 ? .green : .orange)
                                 } else {
                                     Text("--")
@@ -171,13 +172,14 @@ public struct ResumeDiffSheet: View {
                                 .foregroundStyle(.secondary)
 
                             VStack(spacing: 2) {
-                                Text(dataManager.isDiffPreview ? "Projected Match" : "Boosted Match")
+                                Text(dataManager.isDiffPreview ? "Projected Match" : "Tailored Match")
                                     .font(.caption2)
                                     .foregroundStyle(.secondary)
                                 if let proj = projectedScore {
                                     Text("\(proj)%")
                                         .font(.title)
                                         .fontWeight(.bold)
+                                        .monospacedDigit()
                                         .foregroundStyle(.green)
                                 } else {
                                     Text("--")
@@ -483,13 +485,13 @@ public struct ResumeDiffSheet: View {
                     }
                 }) {
                     HStack(spacing: 6) {
-                        Image(systemName: "sparkles")
-                        Text(dataManager.isDiffPreview ? "Apply & Compile Boosted PDF" : "Re-Compile Boosted PDF")
+                        Image(systemName: "slider.horizontal.3")
+                        Text(dataManager.isDiffPreview ? "Apply & Compile Tailored PDF" : "Recompile Tailored PDF")
                             .fontWeight(.semibold)
                     }
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(.purple)
+                .tint(.accentColor)
             }
             .padding(16)
             .background(Color(NSColor.windowBackgroundColor))

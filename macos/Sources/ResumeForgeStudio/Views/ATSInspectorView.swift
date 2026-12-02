@@ -151,6 +151,7 @@ public struct ATSInspectorView: View {
 
                                 Text("\(score)%")
                                     .font(.system(size: 15, weight: .bold, design: .rounded))
+                                    .monospacedDigit()
                                     .foregroundStyle(scoreColor)
                             } else {
                                 Text("--")
@@ -177,14 +178,15 @@ public struct ATSInspectorView: View {
 
                             HStack(spacing: 6) {
                                 if let timeMs = atsResult?.compilation_time_ms {
-                                    Text("⚡ \(Double(timeMs) / 1000.0, specifier: "%.1f")s compile")
+                                    Text("\(Double(timeMs) / 1000.0, specifier: "%.1f")s")
                                         .font(.caption2)
                                         .fontWeight(.semibold)
+                                        .monospacedDigit()
                                         .foregroundStyle(.green)
+                                    Text("·")
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
                                 }
-                                Text("•")
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
                                 Text(atsResult?.page_status ?? "Pending Audit")
                                     .font(.caption2)
                                     .foregroundStyle(.secondary)
@@ -195,7 +197,7 @@ public struct ATSInspectorView: View {
                         Spacer()
                     }
 
-                    // 2. Primary 1-Click Action Cluster
+                    // 2. Primary Action Cluster
                     VStack(spacing: 8) {
                         Button(action: {
                             Task { await dataManager.autoTailor(for: app) }
@@ -203,10 +205,10 @@ public struct ATSInspectorView: View {
                             HStack(spacing: 6) {
                                 if dataManager.isTailoring {
                                     ProgressView().controlSize(.small)
-                                    Text("Boosting & Compiling...")
+                                    Text("Tailoring & Compiling...")
                                 } else {
-                                    Image(systemName: "sparkles")
-                                    Text("⚡ One-Click ATS Boost")
+                                    Image(systemName: "slider.horizontal.3")
+                                    Text("Tailor & Compile")
                                         .fontWeight(.semibold)
                                 }
                             }
@@ -214,16 +216,13 @@ public struct ATSInspectorView: View {
                             .padding(.vertical, 6)
                         }
                         .buttonStyle(.borderedProminent)
-                        .tint(.purple)
+                        .tint(.accentColor)
                         .disabled(dataManager.isTailoring)
-                        .help("Injects missing technical skills & best GitHub projects in < 2s")
+                        .help("Align GitHub projects, inject missing skills, and compile a 1-page PDF")
 
                         HStack(spacing: 8) {
                             Button(action: {
                                 showingDiffSheet = true
-                                Task {
-                                    await dataManager.fetchResumeDiff(for: app)
-                                }
                             }) {
                                 HStack(spacing: 4) {
                                     Image(systemName: "arrow.triangle.swap")
@@ -233,7 +232,7 @@ public struct ATSInspectorView: View {
                                 .frame(maxWidth: .infinity)
                             }
                             .buttonStyle(.bordered)
-                            .help("Preview tailored bullet changes and score deltas")
+                            .help("Preview structural AST changes and score deltas")
 
                             Button(action: { showingJDSheet = true }) {
                                 HStack(spacing: 4) {
@@ -330,7 +329,51 @@ public struct ATSInspectorView: View {
                     .cornerRadius(8)
                 }
 
-                // 5. Matched Keywords (Read-Only Badges)
+                // 5. Custom Injected Keywords (Removable)
+                if !app.customKeywordsList.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Text("CUSTOM KEYWORDS (\(app.customKeywordsList.count))")
+                                .font(.caption2)
+                                .fontWeight(.bold)
+                                .foregroundStyle(.blue)
+                            Spacer()
+                            Text("Click × to remove")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 95), spacing: 6)], spacing: 6) {
+                            ForEach(app.customKeywordsList, id: \.self) { kw in
+                                Button(action: {
+                                    Task { await dataManager.removeKeyword(app: app, keyword: kw) }
+                                }) {
+                                    HStack(spacing: 4) {
+                                        Text(kw)
+                                            .font(.system(size: 10, weight: .medium))
+                                            .lineLimit(1)
+                                        Spacer(minLength: 2)
+                                        Image(systemName: "xmark")
+                                            .font(.system(size: 8, weight: .bold))
+                                    }
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 3.5)
+                                    .frame(maxWidth: .infinity)
+                                    .background(Color.blue.opacity(0.12))
+                                    .foregroundStyle(.blue)
+                                    .cornerRadius(5)
+                                }
+                                .buttonStyle(.plain)
+                                .help("Remove '\(kw)' and recompile tailored PDF")
+                            }
+                        }
+                    }
+                    .padding(12)
+                    .background(Color(NSColor.controlBackgroundColor).opacity(0.6))
+                    .cornerRadius(8)
+                }
+
+                // 6. Matched Keywords (Read-Only Badges)
                 if let matched = atsResult?.matched_keywords, !matched.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("VERIFIED MATCHES (\(matched.count))")

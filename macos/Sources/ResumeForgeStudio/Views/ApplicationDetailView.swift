@@ -9,7 +9,6 @@ public struct ApplicationDetailView: View {
     @State private var showingDeadlineSheet = false
     @State private var showingEmailSheet = false
     @State private var isFollowUpEmail = false
-    @State private var calendarSyncSuccess = false
 
     public init(app: Application?) {
         self.app = app
@@ -52,7 +51,7 @@ public struct ApplicationDetailView: View {
                         // Status Picker + Primary "Open Portal" Action
                         HStack(spacing: 10) {
                             Menu {
-                                ForEach(["DISCOVERED", "APPLIED", "OA_PENDING", "INTERVIEWING", "OFFER", "REJECTED"], id: \.self) { st in
+                                ForEach(["DISCOVERED", "APPLIED", "OA_PENDING", "INTERVIEWING", "OFFER", "REJECTED", "EXPIRED"], id: \.self) { st in
                                     Button(action: {
                                         Task { await dataManager.transitionStatus(app: app, to: st) }
                                     }) {
@@ -93,43 +92,50 @@ public struct ApplicationDetailView: View {
                     HStack(spacing: 8) {
                         // Live OA Countdown Pill (if OA_PENDING)
                         if app.isOAPending {
-                            HStack(spacing: 5) {
-                                Circle().fill(Color.red).frame(width: 7, height: 7)
-                                Text("OA: \(app.oaCountdownFormatted)")
-                                    .font(.caption2)
-                                    .fontWeight(.bold)
-                                    .foregroundStyle(.red)
+                            TimelineView(.periodic(from: .now, by: 1.0)) { _ in
+                                HStack(spacing: 5) {
+                                    Circle().fill(Color.red).frame(width: 7, height: 7)
+                                    Text("OA · \(app.oaCountdownFormatted)")
+                                        .font(.caption2)
+                                        .fontWeight(.bold)
+                                        .monospacedDigit()
+                                        .foregroundStyle(.red)
 
-                                if let d = app.effectiveDeadlineDate {
-                                    Button(action: {
-                                        Task {
-                                            _ = try? await calendarManager.addToAppleCalendar(application: app, deadlineDate: d, isOA: true)
+                                    if let d = app.effectiveDeadlineDate {
+                                        Button(action: {
+                                            Task {
+                                                _ = try? await calendarManager.addToAppleCalendar(application: app, deadlineDate: d, isOA: true)
+                                            }
+                                        }) {
+                                            Image(systemName: "bell.badge.fill")
+                                                .font(.system(size: 9))
+                                                .foregroundStyle(.red)
                                         }
-                                    }) {
-                                        Image(systemName: "bell.badge.fill")
-                                            .font(.system(size: 9))
-                                            .foregroundStyle(.red)
+                                        .buttonStyle(.plain)
+                                        .help("Sync 48h/2h alerts to Apple Calendar")
                                     }
-                                    .buttonStyle(.plain)
-                                    .help("Sync 48h/2h alerts to Apple Calendar")
                                 }
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(Color.red.opacity(0.12))
+                                .cornerRadius(6)
                             }
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(Color.red.opacity(0.12))
-                            .cornerRadius(6)
                         }
 
                         // Ghosting Sentinel Pill (if APPLIED >= 7 days)
                         if app.isGhosting {
                             HStack(spacing: 5) {
+                                Image(systemName: "clock.badge.exclamationmark")
+                                    .font(.system(size: 10))
+                                    .foregroundStyle(.orange)
                                 if let days = app.daysSinceApplied {
-                                    Text("👻 \(days)d ghosting")
+                                    Text("Follow-up · \(days)d")
                                         .font(.caption2)
                                         .fontWeight(.semibold)
+                                        .monospacedDigit()
                                         .foregroundStyle(.orange)
                                 } else {
-                                    Text("👻 Ghosting alert")
+                                    Text("Follow-up due")
                                         .font(.caption2)
                                         .fontWeight(.semibold)
                                         .foregroundStyle(.orange)
@@ -144,7 +150,7 @@ public struct ApplicationDetailView: View {
                                         .foregroundStyle(.orange)
                                 }
                                 .buttonStyle(.plain)
-                                .help("Open follow-up email composer")
+                                .help("Draft follow-up email")
                             }
                             .padding(.horizontal, 8)
                             .padding(.vertical, 4)
@@ -174,6 +180,48 @@ public struct ApplicationDetailView: View {
                         .buttonStyle(.plain)
                         .help("Set or edit application / assessment deadline")
 
+                        // Persisted Confirmation Receipt & Candidate ID (from Browser Hook)
+                        if let conf = app.confirmation_url, !conf.isEmpty {
+                            Button(action: { dataManager.openInZen(url: conf) }) {
+                                HStack(spacing: 4) {
+                                    Image(systemName: "checkmark.seal")
+                                        .font(.caption2)
+                                    Text("Receipt")
+                                        .font(.caption2)
+                                        .fontWeight(.medium)
+                                }
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 4)
+                                .background(Color.green.opacity(0.12))
+                                .foregroundStyle(.green)
+                                .cornerRadius(6)
+                            }
+                            .buttonStyle(.plain)
+                            .help("Open confirmation receipt in browser")
+                        }
+
+                        if let cid = app.candidate_id, !cid.isEmpty {
+                            Button(action: {
+                                NSPasteboard.general.clearContents()
+                                NSPasteboard.general.setString(cid, forType: .string)
+                            }) {
+                                HStack(spacing: 4) {
+                                    Image(systemName: "number")
+                                        .font(.system(size: 9))
+                                    Text(cid)
+                                        .font(.system(size: 10, design: .monospaced))
+                                        .lineLimit(1)
+                                }
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 4)
+                                .background(Color.secondary.opacity(0.1))
+                                .foregroundStyle(.secondary)
+                                .cornerRadius(6)
+                            }
+                            .buttonStyle(.plain)
+                            .help("Copy candidate ID to clipboard")
+                        }
+
                         Spacer()
 
                         // Secondary Action Buttons Group
@@ -200,16 +248,19 @@ public struct ApplicationDetailView: View {
                             // Calendar Quick-Sync Menu
                             Menu {
                                 Button("Sync to Apple Calendar") {
-                                    if let d = app.effectiveDeadlineDate {
-                                        Task {
-                                            _ = try? await calendarManager.addToAppleCalendar(application: app, deadlineDate: d, isOA: app.oa_deadline != nil)
-                                        }
+                                    let targetDate = app.effectiveDeadlineDate ?? Calendar.current.date(byAdding: .day, value: 3, to: Date())!
+                                    Task {
+                                        _ = try? await calendarManager.addToAppleCalendar(application: app, deadlineDate: targetDate, isOA: app.isOAPending || app.oa_deadline != nil)
                                     }
                                 }
                                 Button("Sync to Google Calendar") {
-                                    if let d = app.effectiveDeadlineDate {
-                                        calendarManager.openInGoogleCalendar(application: app, deadlineDate: d, isOA: app.oa_deadline != nil)
-                                    }
+                                    let targetDate = app.effectiveDeadlineDate ?? Calendar.current.date(byAdding: .day, value: 3, to: Date())!
+                                    calendarManager.openInGoogleCalendar(application: app, deadlineDate: targetDate, isOA: app.isOAPending || app.oa_deadline != nil)
+                                }
+                                Divider()
+                                Button("Export .ics File") {
+                                    let targetDate = app.effectiveDeadlineDate ?? Calendar.current.date(byAdding: .day, value: 3, to: Date())!
+                                    _ = calendarManager.exportICS(application: app, deadlineDate: targetDate, isOA: app.isOAPending || app.oa_deadline != nil)
                                 }
                             } label: {
                                 Image(systemName: "calendar.badge.plus")
@@ -217,30 +268,30 @@ public struct ApplicationDetailView: View {
                             }
                             .menuStyle(.borderlessButton)
                             .frame(width: 24, height: 24)
-                            .help("Add deadlines to Apple or Google Calendar")
+                            .help("Add deadline to Apple Calendar, Google Calendar, or export .ics")
+                        }
+                    }
 
-                            // ATS Inspector Toggle Button
-                            Button(action: {
-                                withAnimation(.easeInOut(duration: 0.2)) {
-                                    dataManager.showInspector.toggle()
-                                }
-                            }) {
-                                HStack(spacing: 4) {
-                                    Image(systemName: "gauge.with.needle.fill")
-                                        .foregroundStyle(dataManager.showInspector ? Color.purple : Color.secondary)
-                                    Text("ATS Inspector")
-                                        .font(.caption)
-                                        .fontWeight(dataManager.showInspector ? .bold : .medium)
-                                }
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 3.5)
-                                .background(dataManager.showInspector ? Color.purple.opacity(0.15) : Color.secondary.opacity(0.1))
-                                .cornerRadius(6)
+                    if let calMsg = calendarManager.lastSyncMessage {
+                        HStack(spacing: 6) {
+                            Image(systemName: "calendar.badge.checkmark")
+                                .font(.caption2)
+                                .foregroundStyle(.green)
+                            Text(calMsg)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Button(action: { calendarManager.lastSyncMessage = nil }) {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 9))
+                                    .foregroundStyle(.secondary)
                             }
                             .buttonStyle(.plain)
-                            .keyboardShortcut("i", modifiers: [.command])
-                            .help("Toggle ATS Match Inspector (⌘I)")
                         }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(Color.green.opacity(0.08))
+                        .cornerRadius(6)
                     }
                 }
                 .padding(14)
@@ -260,7 +311,7 @@ public struct ApplicationDetailView: View {
                             Text("Tailored 1-Page PDF Not Found")
                                 .font(.headline)
                                 .foregroundStyle(.secondary)
-                            Text("Click '⚡ One-Click ATS Boost' in the ATS Inspector to compile a 1-page PDF for this role.")
+                            Text("Click 'Tailor & Compile' in the ATS Inspector (⌘I) to generate a 1-page PDF for this role.")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }

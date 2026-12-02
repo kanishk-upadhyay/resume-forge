@@ -1,7 +1,6 @@
 """Academic & Research CV Template - IEEE, CERN Fellowship & Research Lab Standard."""
 
 import re
-from typing import List
 from .base import BaseTemplate
 from ..core.schema import ResumeData
 

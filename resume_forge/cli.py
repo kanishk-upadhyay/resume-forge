@@ -939,7 +939,7 @@ def main():
     p_tailor = subparsers.add_parser("tailor", help="Optimize bullet points against a target job description")
     p_tailor.add_argument("input", help="Path to resume file (.tex or .json)")
     p_tailor.add_argument("--jd", "--jd-url", dest="jd", required=True, help="Target job description text, file path, or live URL")
-    p_tailor.add_argument("--provider", choices=["rule_based", "ollama"], default="rule_based", help="Tailoring provider (default: rule_based)")
+    p_tailor.add_argument("--provider", choices=["rule_based", "gemini", "ollama", "auto"], default="rule_based", help="Tailoring provider (default: rule_based)")
     p_tailor.add_argument("-i", "--interactive", action="store_true", help="Prompt to accept each improvement interactively")
     p_tailor.add_argument("--apply-all", action="store_true", help="Automatically accept all suggested rewrites")
     p_tailor.add_argument("-o", "--output", help="Output path for tailored resume (.tex or .json)")

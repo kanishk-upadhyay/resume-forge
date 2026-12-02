@@ -9,20 +9,17 @@ swift build -c release
 
 BIN_PATH="$SCRIPT_DIR/.build/release/ResumeForgeStudio"
 APP_DEST="/Applications/ResumeForge Studio.app"
-LOCAL_APP="$SCRIPT_DIR/ResumeForge Studio.app"
 
-for TARGET_APP in "$APP_DEST" "$LOCAL_APP"; do
-    echo "==> Bundling into $TARGET_APP..."
-    mkdir -p "$TARGET_APP/Contents/MacOS"
-    mkdir -p "$TARGET_APP/Contents/Resources"
-    
-    cp "$BIN_PATH" "$TARGET_APP/Contents/MacOS/ResumeForgeStudio"
-    cp "$SCRIPT_DIR/AppIcon.icns" "$TARGET_APP/Contents/Resources/AppIcon.icns"
-    cp "$SCRIPT_DIR/Info.plist" "$TARGET_APP/Contents/Info.plist"
-    
-    echo "==> Applying ad-hoc code signature..."
-    codesign --force --deep -s - "$TARGET_APP"
-done
+echo "==> Bundling into $APP_DEST..."
+mkdir -p "$APP_DEST/Contents/MacOS"
+mkdir -p "$APP_DEST/Contents/Resources"
+
+cp "$BIN_PATH" "$APP_DEST/Contents/MacOS/ResumeForgeStudio"
+cp "$SCRIPT_DIR/AppIcon.icns" "$APP_DEST/Contents/Resources/AppIcon.icns"
+cp "$SCRIPT_DIR/Info.plist" "$APP_DEST/Contents/Info.plist"
+
+echo "==> Applying ad-hoc code signature..."
+codesign --force --deep -s - "$APP_DEST"
 
 echo "==> Refreshing LaunchServices database..."
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f -u "$APP_DEST" 2>/dev/null || true

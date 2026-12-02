@@ -1,8 +1,9 @@
 """Unit tests for BulletTailor engine."""
 
 import unittest
+from unittest.mock import patch
 from resume_forge.core.tailor import BulletTailor
-from resume_forge.core.schema import ResumeData, Basics, WorkItem, ProjectItem
+from resume_forge.core.schema import ResumeData, Basics, WorkItem, ProjectItem, OpenSourceItem
 
 
 class TestBulletTailor(unittest.TestCase):
@@ -60,6 +61,27 @@ class TestBulletTailor(unittest.TestCase):
 
         # Work bullet 0 should now be updated
         self.assertIn("Engineered", self.data.work[0].highlights[0])
+
+    def test_open_source_bullet_enhancement_and_apply(self):
+        self.data.open_source.append(
+            OpenSourceItem(
+                project="GitLab Core",
+                role="Contributor",
+                highlights=["Worked on Vue components in merge requests."]
+            )
+        )
+        result = self.tailor.tailor(job_description="Vue.js frontend developer")
+        os_suggestions = [s for s in result["suggestions"] if s["section"] == "open_source"]
+        self.assertEqual(len(os_suggestions), 1)
+        self.assertIn("Developed", os_suggestions[0]["improved"])
+        self.tailor.apply_improvements(os_suggestions)
+        self.assertIn("Developed", self.data.open_source[0].highlights[0])
+
+    @patch("resume_forge.core.tailor.urllib.request.urlopen", side_effect=OSError("Connection refused"))
+    def test_ollama_provider_falls_back_gracefully(self, _mock_urlopen):
+        result = self.tailor.tailor(job_description="Python Linux", provider="ollama")
+        self.assertEqual(result["provider"], "rule_based (fallback)")
+        self.assertGreaterEqual(len(result["suggestions"]), 2)
 
 
 if __name__ == "__main__":

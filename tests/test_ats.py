@@ -1,8 +1,8 @@
 """Unit tests for ATSAnalyzer."""
 
 import unittest
-from resume_forge.core.ats import ATSAnalyzer
-from resume_forge.core.schema import ResumeData, Basics, WorkItem, EducationItem, SkillItem, ProjectItem
+from resume_forge.core.ats import ATSAnalyzer, match_tech_token
+from resume_forge.core.schema import ResumeData, Basics, WorkItem, EducationItem, SkillItem, ProjectItem, OpenSourceItem
 
 
 class TestATSAnalyzer(unittest.TestCase):
@@ -100,6 +100,48 @@ class TestATSAnalyzer(unittest.TestCase):
         self.assertTrue(any("quantifiable impact metrics" in s for s in report["strengths"]))
         self.assertTrue(any("action verbs" in s for s in report["strengths"]))
         self.assertEqual(report["cliches_detected"], [])
+
+    def test_special_tech_token_boundaries(self):
+        text = "built kernel drivers in c++, c++23, c, node.js, and vue.js with ci/cd"
+        self.assertTrue(match_tech_token("c++", text))
+        self.assertTrue(match_tech_token("c++23", text))
+        self.assertTrue(match_tech_token("c", text))
+        self.assertTrue(match_tech_token("node.js", text))
+        self.assertTrue(match_tech_token("vue.js", text))
+        # Ensure "c" does NOT falsely match inside CSS or CI/CD alone, and "go" does not match "google"
+        self.assertFalse(match_tech_token("c", "styled with css and ci/cd only"))
+        self.assertFalse(match_tech_token("go", "worked at google cloud"))
+        self.assertFalse(match_tech_token("c++", "experienced in c programming"))
+
+    def test_four_pillars_and_page_overflow_penalty(self):
+        # Construct an overflowing resume (> 52 estimated lines) with AI cliches
+        bloated = ResumeData(
+            basics=Basics(name="Dev", email="dev@example.com", phone="123456"),
+            work=[
+                WorkItem(
+                    name=f"Company {i}",
+                    position="Engineer",
+                    highlights=[
+                        "Spearheaded leveraged dynamic systems with Python and Linux.",
+                        "Built microservices and REST APIs."
+                    ] * 3,
+                )
+                for i in range(6)
+            ],
+            skills=[SkillItem(name="Tech", keywords=["Python", "Linux", "Docker"])]
+        )
+        jd = "Python, Linux, Docker, Kubernetes, Rust systems engineer"
+        report = ATSAnalyzer(bloated).analyze(job_description=jd)
+
+        self.assertIn("pillars", report)
+        pillars = report["pillars"]
+        self.assertEqual(set(pillars.keys()), {"core_tech", "domain_relevance", "impact_metrics", "page_budget"})
+        self.assertGreater(report["page_budget_percent"], 105)
+        self.assertLess(pillars["page_budget"], 100)
+        self.assertIn("spearheaded", report["cliches_detected"])
+        self.assertIn("leveraged", report["cliches_detected"])
+        self.assertIn("Kubernetes", report["missing_keywords"])
+        self.assertIn("Python", report["matched_keywords"])
 
 
 if __name__ == "__main__":

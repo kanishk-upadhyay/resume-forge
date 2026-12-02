@@ -1,7 +1,6 @@
 """Template Registry: Central registry and dispatcher for ResumeForge templates."""
 
 from typing import Dict, List, Optional, Type, Any
-from pathlib import Path
 
 from .base import BaseTemplate
 from .cern import CernTemplate

@@ -100,26 +100,30 @@ private struct ApplicationRow: View {
 
             // Sentinel Badges: Live OA Countdown or Ghosting Alert
             if app.isOAPending {
-                HStack(spacing: 4) {
-                    Circle().fill(Color.red).frame(width: 6, height: 6)
-                    Text("🔴 OA Due: \(app.oaCountdownFormatted)")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(.red)
+                TimelineView(.periodic(from: .now, by: 1.0)) { _ in
+                    HStack(spacing: 4) {
+                        Circle().fill(Color.red).frame(width: 6, height: 6)
+                        Text("OA · \(app.oaCountdownFormatted)")
+                            .font(.system(size: 10, weight: .bold))
+                            .monospacedDigit()
+                            .foregroundStyle(.red)
+                    }
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 2)
+                    .background(Color.red.opacity(0.1))
+                    .cornerRadius(4)
                 }
-                .padding(.horizontal, 5)
-                .padding(.vertical, 2)
-                .background(Color.red.opacity(0.1))
-                .cornerRadius(4)
             } else if app.isGhosting {
                 HStack(spacing: 4) {
                     Image(systemName: "clock.badge.exclamationmark")
                         .font(.system(size: 9))
                     if let days = app.daysSinceApplied {
-                        Text("⚠️ \(days)d follow-up due")
-                            .font(.system(size: 10, weight: .bold))
+                        Text("\(days)d · follow-up due")
+                            .font(.system(size: 10, weight: .semibold))
+                            .monospacedDigit()
                     } else {
-                        Text("⚠️ Follow-up due")
-                            .font(.system(size: 10, weight: .bold))
+                        Text("Follow-up due")
+                            .font(.system(size: 10, weight: .semibold))
                     }
                 }
                 .foregroundStyle(.orange)

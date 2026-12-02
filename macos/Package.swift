@@ -10,9 +10,19 @@ let package = Package(
         .executable(name: "ResumeForgeStudio", targets: ["ResumeForgeStudio"])
     ],
     targets: [
+        .target(
+            name: "ResumeForgeStudioCore",
+            path: "Sources/ResumeForgeStudio"
+        ),
         .executableTarget(
             name: "ResumeForgeStudio",
-            path: "Sources/ResumeForgeStudio"
+            dependencies: ["ResumeForgeStudioCore"],
+            path: "Sources/ResumeForgeStudioApp"
+        ),
+        .testTarget(
+            name: "ResumeForgeStudioTests",
+            dependencies: ["ResumeForgeStudioCore"],
+            path: "Tests/ResumeForgeStudioTests"
         )
     ]
 )

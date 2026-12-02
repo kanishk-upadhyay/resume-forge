@@ -7,7 +7,6 @@ Provides standard XDG paths on Linux/macOS (~/.config/resume-forge/) and
 import os
 import sys
 from pathlib import Path
-from typing import Optional
 
 
 def get_config_dir() -> Path:

@@ -1,7 +1,6 @@
 """Wall Street & Quant Dense Resume Template - Citadel & Jane Street Aesthetic."""
 
 import re
-from typing import List
 from .base import BaseTemplate
 from ..core.schema import ResumeData
 

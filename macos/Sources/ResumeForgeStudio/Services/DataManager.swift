@@ -30,20 +30,18 @@ public final class DataManager: ObservableObject {
     @Published public var githubRepos: [GitHubRepo] = []
     @Published public var selectedRepo: GitHubRepo? = nil
     @Published public var githubLastScanned: String? = nil
-    @Published public var currentTime: Date = Date()
 
     private let baseURL = URL(string: "http://127.0.0.1:5999")!
     private var pollTimer: Timer?
-    private var clockTimer: Timer?
 
-    public init() {
+    public init(autoStart: Bool = true) {
+        guard autoStart else { return }
         Task {
             await fetchApplications()
             await fetchInboxFeed()
             await fetchGitHubRepos()
         }
         startPolling()
-        startClock()
     }
 
     public func startPolling() {
@@ -52,15 +50,6 @@ public final class DataManager: ObservableObject {
             Task { @MainActor [weak self] in
                 await self?.fetchApplications(silent: true)
                 await self?.fetchInboxFeed()
-            }
-        }
-    }
-
-    public func startClock() {
-        clockTimer?.invalidate()
-        clockTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                self?.currentTime = Date()
             }
         }
     }
@@ -106,6 +95,9 @@ public final class DataManager: ObservableObject {
 
     public func selectApplication(_ app: Application?) {
         self.selectedApp = app
+        self.currentATSResult = nil
+        self.currentDiff = nil
+        self.diffTerminalOutput = nil
         if let app = app {
             Task {
                 await fetchATSScore(for: app)
@@ -148,7 +140,7 @@ public final class DataManager: ObservableObject {
     public func autoTailor(for app: Application, injectKeywords: [String]? = nil, customJD: String? = nil) async {
         self.isTailoring = true
         self.errorMessage = nil
-        self.statusMessage = "✨ Boosting ATS score & compiling 1-page PDF..."
+        self.statusMessage = "Tailoring & compiling 1-page PDF..."
         let endpoint = baseURL.appendingPathComponent("api/auto_tailor")
         var request = URLRequest(url: endpoint)
         request.httpMethod = "POST"
@@ -170,22 +162,22 @@ public final class DataManager: ObservableObject {
                     let decoded = try JSONDecoder().decode(ATSResult.self, from: data)
                     self.currentATSResult = decoded
                     let timeMs = decoded.compilation_time_ms ?? 0
-                    self.statusMessage = "✓ ATS Score Boosted to \(decoded.match_rate_percent)% in \(Double(timeMs) / 1000.0)s!"
+                    self.statusMessage = String(format: "Tailored to %d%% in %.1fs", decoded.match_rate_percent, Double(timeMs) / 1000.0)
                     await fetchApplications(silent: true)
                 } else {
                     if let errDict = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                        let msg = errDict["message"] as? String ?? errDict["error"] as? String {
                         self.errorMessage = msg
-                        self.statusMessage = "❌ Tailoring error: \(msg)"
+                        self.statusMessage = "Tailoring failed: \(msg)"
                     } else {
                         self.errorMessage = "Auto-tailor compile failed (HTTP \(http.statusCode))"
-                        self.statusMessage = "❌ Auto-tailor failed (HTTP \(http.statusCode))"
+                        self.statusMessage = "Tailoring failed (HTTP \(http.statusCode))"
                     }
                 }
             }
         } catch {
             self.errorMessage = "Network error: \(error.localizedDescription)"
-            self.statusMessage = "❌ Error: \(error.localizedDescription)"
+            self.statusMessage = "Error: \(error.localizedDescription)"
         }
         self.isTailoring = false
     }
@@ -193,7 +185,7 @@ public final class DataManager: ObservableObject {
     public func injectKeyword(app: Application, keyword: String) async {
         self.isTailoring = true
         self.errorMessage = nil
-        self.statusMessage = "⚡ Injecting keyword '\(keyword)' & recompiling..."
+        self.statusMessage = "Adding '\(keyword)' & recompiling..."
         let endpoint = baseURL.appendingPathComponent("api/ats_inject_keyword")
         var request = URLRequest(url: endpoint)
         request.httpMethod = "POST"
@@ -207,23 +199,22 @@ public final class DataManager: ObservableObject {
                 if http.statusCode == 200 {
                     let decoded = try JSONDecoder().decode(ATSResult.self, from: data)
                     self.currentATSResult = decoded
-                    let timeMs = decoded.compilation_time_ms ?? 0
-                    self.statusMessage = "✓ Injected '\(keyword)'! Score: \(decoded.match_rate_percent)% (⚡ \(Double(timeMs) / 1000.0)s)"
+                    self.statusMessage = "Added '\(keyword)' · Match \(decoded.match_rate_percent)%"
                     await fetchApplications(silent: true)
                 } else {
                     if let errDict = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                        let msg = errDict["message"] as? String ?? errDict["error"] as? String {
                         self.errorMessage = msg
-                        self.statusMessage = "❌ Injection failed: \(msg)"
+                        self.statusMessage = "Failed adding keyword: \(msg)"
                     } else {
                         self.errorMessage = "Failed to inject keyword (HTTP \(http.statusCode))"
-                        self.statusMessage = "❌ Injection failed (HTTP \(http.statusCode))"
+                        self.statusMessage = "Failed adding keyword (HTTP \(http.statusCode))"
                     }
                 }
             }
         } catch {
             self.errorMessage = "Network error: \(error.localizedDescription)"
-            self.statusMessage = "❌ Injection failed: \(error.localizedDescription)"
+            self.statusMessage = "Failed adding keyword: \(error.localizedDescription)"
         }
         self.isTailoring = false
     }
@@ -231,7 +222,7 @@ public final class DataManager: ObservableObject {
     public func removeKeyword(app: Application, keyword: String) async {
         self.isTailoring = true
         self.errorMessage = nil
-        self.statusMessage = "🗑️ Removing keyword '\(keyword)' & recompiling..."
+        self.statusMessage = "Removing '\(keyword)' & recompiling..."
         let endpoint = baseURL.appendingPathComponent("api/ats_remove_keyword")
         var request = URLRequest(url: endpoint)
         request.httpMethod = "POST"
@@ -245,23 +236,22 @@ public final class DataManager: ObservableObject {
                 if http.statusCode == 200 {
                     let decoded = try JSONDecoder().decode(ATSResult.self, from: data)
                     self.currentATSResult = decoded
-                    let timeMs = decoded.compilation_time_ms ?? 0
-                    self.statusMessage = "✓ Removed '\(keyword)'! Score: \(decoded.match_rate_percent)% (⚡ \(Double(timeMs) / 1000.0)s)"
+                    self.statusMessage = "Removed '\(keyword)' · Match \(decoded.match_rate_percent)%"
                     await fetchApplications(silent: true)
                 } else {
                     if let errDict = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                        let msg = errDict["message"] as? String ?? errDict["error"] as? String {
                         self.errorMessage = msg
-                        self.statusMessage = "❌ Removal failed: \(msg)"
+                        self.statusMessage = "Failed removing keyword: \(msg)"
                     } else {
                         self.errorMessage = "Failed to remove keyword (HTTP \(http.statusCode))"
-                        self.statusMessage = "❌ Removal failed (HTTP \(http.statusCode))"
+                        self.statusMessage = "Failed removing keyword (HTTP \(http.statusCode))"
                     }
                 }
             }
         } catch {
             self.errorMessage = "Network error: \(error.localizedDescription)"
-            self.statusMessage = "❌ Removal failed: \(error.localizedDescription)"
+            self.statusMessage = "Failed removing keyword: \(error.localizedDescription)"
         }
         self.isTailoring = false
     }
@@ -269,7 +259,7 @@ public final class DataManager: ObservableObject {
     public func updateJobDescription(app: Application, jd: String) async {
         self.isTailoring = true
         self.errorMessage = nil
-        self.statusMessage = "📝 Applying custom JD & re-scoring..."
+        self.statusMessage = "Applying JD & recalculating match..."
         let endpoint = baseURL.appendingPathComponent("api/application/update_jd")
         var request = URLRequest(url: endpoint)
         request.httpMethod = "POST"
@@ -283,22 +273,22 @@ public final class DataManager: ObservableObject {
                 if http.statusCode == 200 {
                     let decoded = try JSONDecoder().decode(ATSResult.self, from: data)
                     self.currentATSResult = decoded
-                    self.statusMessage = "✓ Custom JD applied! ATS Match: \(decoded.match_rate_percent)%"
+                    self.statusMessage = "Custom JD applied · Match \(decoded.match_rate_percent)%"
                     await fetchApplications(silent: true)
                 } else {
                     if let errDict = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                        let msg = errDict["message"] as? String ?? errDict["error"] as? String {
                         self.errorMessage = msg
-                        self.statusMessage = "❌ Custom JD failed: \(msg)"
+                        self.statusMessage = "Custom JD failed: \(msg)"
                     } else {
                         self.errorMessage = "Failed to update JD (HTTP \(http.statusCode))"
-                        self.statusMessage = "❌ Custom JD failed (HTTP \(http.statusCode))"
+                        self.statusMessage = "Custom JD failed (HTTP \(http.statusCode))"
                     }
                 }
             }
         } catch {
             self.errorMessage = "Network error: \(error.localizedDescription)"
-            self.statusMessage = "❌ Update failed: \(error.localizedDescription)"
+            self.statusMessage = "Update failed: \(error.localizedDescription)"
         }
         self.isTailoring = false
     }

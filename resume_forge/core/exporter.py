@@ -1,7 +1,7 @@
 """Resume Exporter: Converts ResumeData into LaTeX (.tex), HTML (for PDF printing), and ATS Markdown."""
 
 import re
-from typing import Dict, Any, Optional
+from typing import Optional
 from .schema import ResumeData
 from ..templates import TemplateRegistry
 
@@ -124,7 +124,8 @@ class ResumeExporter:
         template: str = "cern",
         font_size_pt: Optional[float] = None,
         line_height: Optional[float] = None,
-        margin_in: Optional[float] = None
+        margin_in: Optional[float] = None,
+        paper_size: str = "letter"
     ) -> str:
         """Generates pixel-perfect HTML styled for single-page print-to-PDF."""
         # Handle backward compatibility where someone called to_html(10.0, 1.25, 0.4)
@@ -133,10 +134,15 @@ class ResumeExporter:
             l_height = line_height if line_height is not None else 1.25
             m_in = margin_in if margin_in is not None else 0.4
             tmpl = TemplateRegistry.get("cern")
-            return tmpl.render_html(self.data, font_size_pt=f_size, line_height=l_height, margin_in=m_in)
+            html = tmpl.render_html(self.data, font_size_pt=f_size, line_height=l_height, margin_in=m_in)
+        else:
+            tmpl = TemplateRegistry.get(template)
+            f_size = font_size_pt if font_size_pt is not None else tmpl.default_font_size
+            l_height = line_height if line_height is not None else tmpl.default_line_height
+            m_in = margin_in if margin_in is not None else tmpl.default_margin
+            html = tmpl.render_html(self.data, font_size_pt=f_size, line_height=l_height, margin_in=m_in)
 
-        tmpl = TemplateRegistry.get(template)
-        f_size = font_size_pt if font_size_pt is not None else tmpl.default_font_size
-        l_height = line_height if line_height is not None else tmpl.default_line_height
-        m_in = margin_in if margin_in is not None else tmpl.default_margin
-        return tmpl.render_html(self.data, font_size_pt=f_size, line_height=l_height, margin_in=m_in)
+        size_norm = "A4" if str(paper_size).lower() == "a4" else "letter"
+        if size_norm != "letter":
+            html = html.replace("size: letter;", f"size: {size_norm};", 1)
+        return html

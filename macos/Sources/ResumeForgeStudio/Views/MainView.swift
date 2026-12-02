@@ -35,15 +35,7 @@ public struct MainView: View {
                 }) {
                     Label("Refresh", systemImage: "arrow.clockwise")
                 }
-            }
-
-            ToolbarItem(placement: .automatic) {
-                Button(action: {
-                    Task { await dataManager.triggerScout() }
-                }) {
-                    Label("Scout Now", systemImage: "bolt.fill")
-                }
-                .disabled(dataManager.isScouting)
+                .help("Sync ledger, inbox stream, and repositories (⌘R)")
             }
 
             if dataManager.selectedTab == "APPLICATIONS" {

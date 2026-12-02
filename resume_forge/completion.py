@@ -1,7 +1,5 @@
 """Shell autocompletion script generator for ResumeForge CLI."""
 
-from typing import List
-
 
 COMMANDS = [
     "compile", "export", "audit", "diff", "letter",

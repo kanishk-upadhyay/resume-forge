@@ -112,6 +112,8 @@ class TestStudioServer(unittest.TestCase):
         self.assertIn("go", [k.lower() for k in resp_data["matched_keywords"]])
 
     def test_post_compile_pdf_endpoint(self):
+        import tempfile
+        import resume_forge.web.server as srv
         resume_obj = {
             "basics": {"name": "Carol Danvers", "email": "carol@example.com"},
             "work": [{"name": "Starforce", "position": "Pilot", "highlights": ["Led flight operations"]}],
@@ -120,6 +122,7 @@ class TestStudioServer(unittest.TestCase):
         }
         payload = json.dumps({
             "resume": resume_obj,
+            "paper_size": "a4",
             "font_size": 9.5,
             "line_height": 1.2,
             "margin": 0.4
@@ -129,7 +132,10 @@ class TestStudioServer(unittest.TestCase):
         handler.headers = {"Content-Length": str(len(payload))}
         handler.rfile = BytesIO(payload)
 
-        handler.do_POST()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            with patch.object(srv, "STATIC_DIR", Path(tmpdir)):
+                handler.do_POST()
+                self.assertTrue((Path(tmpdir) / "latest_resume.pdf").exists())
 
         self.assertEqual(handler._response_status, 200)
         resp_data = json.loads(handler.wfile.getvalue().decode("utf-8"))
@@ -137,6 +143,8 @@ class TestStudioServer(unittest.TestCase):
         self.assertIn("pdf_url", resp_data)
 
     def test_post_compile_cover_letter_pdf_endpoint(self):
+        import tempfile
+        import resume_forge.web.server as srv
         resume_obj = {
             "basics": {"name": "Carol Danvers", "email": "carol@example.com"},
             "work": [{"name": "Starforce", "position": "Pilot", "highlights": ["Led flight operations"]}]
@@ -153,7 +161,10 @@ class TestStudioServer(unittest.TestCase):
         handler.headers = {"Content-Length": str(len(payload))}
         handler.rfile = BytesIO(payload)
 
-        handler.do_POST()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            with patch.object(srv, "STATIC_DIR", Path(tmpdir)):
+                handler.do_POST()
+                self.assertTrue((Path(tmpdir) / "latest_resume.pdf").exists())
 
         self.assertEqual(handler._response_status, 200)
         resp_data = json.loads(handler.wfile.getvalue().decode("utf-8"))

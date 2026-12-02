@@ -2,7 +2,6 @@
 
 import sys
 import importlib.util
-from pathlib import Path
 from typing import Dict, List, Optional, Type
 from .base import BaseATSProvider
 from ..config import get_plugins_dir

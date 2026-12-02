@@ -52,14 +52,22 @@ public struct GitHubRepoListView: View {
                     HStack(spacing: 6) {
                         Image(systemName: "curlybraces.square.fill")
                             .foregroundStyle(.purple)
-                        Text("GitHub Context Repos")
-                            .font(.headline)
-                            .fontWeight(.bold)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("GitHub Context Repos")
+                                .font(.headline)
+                                .fontWeight(.bold)
+                            if let scanned = dataManager.githubLastScanned, !scanned.isEmpty {
+                                Text("Synced \(formatGitHubDate(scanned))")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
                     }
                     Spacer()
                     Text("\(dataManager.githubRepos.count)")
                         .font(.caption2)
                         .fontWeight(.bold)
+                        .monospacedDigit()
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
                         .background(Capsule().fill(Color.purple.opacity(0.15)))
@@ -121,6 +129,16 @@ public struct GitHubRepoListView: View {
                     Text("No Repositories Found")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
+                    if dataManager.githubRepos.isEmpty {
+                        Button(action: {
+                            Task { await dataManager.triggerGitHubScan() }
+                        }) {
+                            Label(dataManager.isSyncingGitHub ? "Scanning..." : "Scan GitHub Now", systemImage: "arrow.triangle.2.circlepath")
+                                .font(.caption)
+                        }
+                        .buttonStyle(.bordered)
+                        .disabled(dataManager.isSyncingGitHub)
+                    }
                     Spacer()
                 }
             } else {
@@ -314,7 +332,7 @@ public struct GitHubRepoDetailView: View {
                             if let pushed = repo.last_pushed {
                                 Text("•")
                                     .foregroundStyle(.secondary)
-                                Text("Last pushed: \(formatDate(pushed))")
+                                Text("Last pushed: \(formatGitHubDate(pushed))")
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                             }
@@ -489,16 +507,16 @@ public struct GitHubRepoDetailView: View {
         }
         return "This repository is dynamically evaluated by the ATS Tailor Engine against active job descriptions to match relevant technical keywords and proven production accomplishments."
     }
+}
 
-    private func formatDate(_ dateStr: String) -> String {
-        let prefix = String(dateStr.prefix(19))
-        let df = DateFormatter()
-        df.dateFormat = "yyyy-MM-dd'T'HH:mm:ss"
-        if let d = df.date(from: prefix) {
-            let out = DateFormatter()
-            out.dateStyle = .medium
-            return out.string(from: d)
-        }
-        return dateStr
+private func formatGitHubDate(_ dateStr: String) -> String {
+    let prefix = String(dateStr.prefix(19))
+    let df = DateFormatter()
+    df.dateFormat = "yyyy-MM-dd'T'HH:mm:ss"
+    if let d = df.date(from: prefix) {
+        let out = DateFormatter()
+        out.dateStyle = .medium
+        return out.string(from: d)
     }
+    return dateStr
 }

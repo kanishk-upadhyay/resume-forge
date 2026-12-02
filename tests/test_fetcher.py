@@ -82,6 +82,27 @@ class TestJobDescriptionFetcher(unittest.TestCase):
         self.assertIn("Platform Engineer", res)
         self.assertIn("Kubernetes and Go", res)
 
+    def test_empty_input_returns_empty_string(self):
+        self.assertEqual(fetch_job_description(""), "")
+        self.assertEqual(fetch_job_description("   \n  "), "")
+
+    @patch("resume_forge.core.fetcher.urllib.request.urlopen")
+    def test_modern_greenhouse_job_boards_domain(self, mock_urlopen):
+        mock_resp = MagicMock()
+        mock_resp.read.return_value = b'{"title": "Systems Intern", "content": "<p>C++ and POSIX threads.</p>"}'
+        mock_resp.__enter__.return_value = mock_resp
+        mock_urlopen.return_value = mock_resp
+
+        res = fetch_greenhouse_job("https://job-boards.greenhouse.io/figma/jobs/6143238004")
+        self.assertIsNotNone(res)
+        self.assertIn("Systems Intern", res)
+        self.assertIn("POSIX", res)
+
+    @patch("resume_forge.core.fetcher.urllib.request.urlopen", side_effect=OSError("DNS failed"))
+    def test_unreachable_url_raises_runtime_error(self, _mock_urlopen):
+        with self.assertRaises(RuntimeError):
+            fetch_job_description("https://nonexistent.invalid/job")
+
 
 if __name__ == "__main__":
     unittest.main()

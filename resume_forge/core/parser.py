@@ -2,7 +2,7 @@
 
 import re
 from pathlib import Path
-from typing import Dict, List, Tuple, Optional, Any, Union
+from typing import List, Tuple, Optional, Any, Union
 from .schema import (
     ResumeData, Basics, WorkItem, EducationItem, ProjectItem, SkillItem,
     OpenSourceItem, Profile, Location, CertificateItem, AwardItem,

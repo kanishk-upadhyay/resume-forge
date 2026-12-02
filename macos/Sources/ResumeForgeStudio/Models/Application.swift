@@ -184,8 +184,18 @@ public struct Application: Identifiable, Codable, Hashable {
         case "INTERVIEWING": return .green
         case "OFFER": return .yellow
         case "REJECTED": return .red
+        case "EXPIRED": return .gray
         default: return .secondary
         }
+    }
+
+    public var customKeywordsList: [String] {
+        guard let raw = custom_keywords, !raw.isEmpty,
+              let data = raw.data(using: .utf8),
+              let arr = try? JSONDecoder().decode([String].self, from: data) else {
+            return []
+        }
+        return arr.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
     }
 
     public var extractedContactEmail: String? {
@@ -338,13 +348,6 @@ public struct GitHubReposData: Codable {
 public struct GitHubReposResponse: Codable {
     public let status: String
     public let data: GitHubReposData
-}
-
-public struct GitHubStatusResponse: Codable {
-    public let status: String
-    public let last_scanned: String?
-    public let total_projects: Int?
-    public let username: String?
 }
 
 public struct InboxEmail: Identifiable, Codable, Hashable {

@@ -184,7 +184,8 @@ class ResumeCompiler:
         font_size_pt: Optional[float] = None,
         line_height: Optional[float] = None,
         margin_in: Optional[float] = None,
-        auto_fit: bool = True
+        auto_fit: bool = True,
+        paper_size: str = "letter"
     ) -> bool:
         """Generates single-page PDF directly using the in-house Chrome engine.
         
@@ -192,7 +193,7 @@ class ResumeCompiler:
         font size and margins to enforce a strict single-page fit.
         """
         exporter = ResumeExporter(data)
-        html = exporter.to_html(template=template, font_size_pt=font_size_pt, line_height=line_height, margin_in=margin_in)
+        html = exporter.to_html(template=template, font_size_pt=font_size_pt, line_height=line_height, margin_in=margin_in, paper_size=paper_size)
         effective_margin = margin_in if margin_in is not None else 0.4
         success = self.compile_html_to_pdf(html, output_pdf_path, margin_in=effective_margin)
         if not success:
@@ -209,7 +210,7 @@ class ResumeCompiler:
                     (8.0, 1.05, 0.25)
                 ]
                 for f_pt, lh, m_in in tiers:
-                    html_squeeze = exporter.to_html(template=template, font_size_pt=f_pt, line_height=lh, margin_in=m_in)
+                    html_squeeze = exporter.to_html(template=template, font_size_pt=f_pt, line_height=lh, margin_in=m_in, paper_size=paper_size)
                     self.compile_html_to_pdf(html_squeeze, output_pdf_path, margin_in=m_in)
                     if self.get_pdf_page_count(output_pdf_path) <= 1:
                         break
