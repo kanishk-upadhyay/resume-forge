@@ -13,7 +13,7 @@ from ..core.parser import LatexResumeParser
 from ..core.exporter import ResumeExporter
 from ..core.compiler import ResumeCompiler
 from ..core.ats import ATSAnalyzer
-from ..core.schema import ResumeData, Basics, Location, Profile, EducationItem, WorkItem, SkillItem
+from ..core.schema import ResumeData, Basics, Location, Profile, EducationItem, WorkItem, ProjectItem, OpenSourceItem, SkillItem
 from ..core.letter import CoverLetterData
 from ..core.diff import ResumeDiffEngine
 from ..core.fetcher import fetch_job_description
@@ -67,12 +67,43 @@ class StudioRequestHandler(http.server.SimpleHTTPRequestHandler):
         else:
             self.send_error(404, "Endpoint not found")
 
+    def _get_allowed_cors_origin(self):
+        origin = self.headers.get("Origin") if hasattr(self, "headers") and self.headers else None
+        if not origin:
+            return None
+        origin = origin.strip()
+        try:
+            parsed = urllib.parse.urlparse(origin)
+            if parsed.scheme in ("http", "https") and parsed.hostname in ("localhost", "127.0.0.1", "::1"):
+                return origin
+        except Exception:
+            pass
+        return None
+
+    def do_OPTIONS(self):
+        origin = self.headers.get("Origin") if hasattr(self, "headers") and self.headers else None
+        allowed_origin = self._get_allowed_cors_origin()
+        if origin and not allowed_origin:
+            self.send_response(403)
+            self.end_headers()
+            return
+        self.send_response(200)
+        if allowed_origin:
+            self.send_header("Access-Control-Allow-Origin", allowed_origin)
+            self.send_header("Vary", "Origin")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.end_headers()
+
     def _send_json(self, data: Any, status: int = 200):
         resp_bytes = json.dumps(data, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(resp_bytes)))
-        self.send_header("Access-Control-Allow-Origin", "*")
+        allowed_origin = self._get_allowed_cors_origin()
+        if allowed_origin:
+            self.send_header("Access-Control-Allow-Origin", allowed_origin)
+            self.send_header("Vary", "Origin")
         self.end_headers()
         self.wfile.write(resp_bytes)
 
@@ -115,27 +146,38 @@ class StudioRequestHandler(http.server.SimpleHTTPRequestHandler):
                     ]
                 )
             ],
+            open_source=[
+                OpenSourceItem(
+                    project="Distributed Raft Core",
+                    role="Upstream Contributor (Go / Systems)",
+                    url="https://github.com/example/raft-core",
+                    highlights=[
+                        "Authored upstream PRs fixing leader election race conditions and reducing snapshot transfer overhead by 30%."
+                    ]
+                )
+            ],
+            projects=[
+                ProjectItem(
+                    name="StreamPulse Telemetry Engine",
+                    keywords=["Go", "Kafka", "PostgreSQL", "Docker"],
+                    start_date="2023",
+                    end_date="2024",
+                    highlights=[
+                        "Built low-latency metrics aggregator ingesting 50k+ events/sec with sub-15ms P99 query latency."
+                    ]
+                )
+            ],
             skills=[
-                SkillItem(category="Languages", keywords=["Go", "Python", "Rust", "TypeScript", "SQL"]),
-                SkillItem(category="Infrastructure", keywords=["Kubernetes", "Docker", "AWS", "Terraform", "PostgreSQL"])
+                SkillItem(name="Languages", keywords=["Go", "Python", "Rust", "TypeScript", "SQL"]),
+                SkillItem(name="Infrastructure", keywords=["Kubernetes", "Docker", "AWS", "Terraform", "PostgreSQL"])
             ]
         )
 
     def _handle_get_sample(self, template_name: str = "cern"):
         tmpl = TemplateRegistry.get(template_name)
-        sample_path = TEMPLATES_DIR / f"{tmpl.name}.tex"
-        if not sample_path.exists():
-            sample_path = TEMPLATES_DIR / "cern_fullstack.tex"
-
-        if sample_path.exists():
-            tex = sample_path.read_text(encoding="utf-8")
-            parser = LatexResumeParser(tex)
-            data = parser.parse()
-            self._send_json({"latex": tex, "resume": data.to_dict(), "template": tmpl.name})
-        else:
-            sample_data = self._get_generic_sample_data()
-            tex = tmpl.render_latex(sample_data)
-            self._send_json({"latex": tex, "resume": sample_data.to_dict(), "template": tmpl.name})
+        sample_data = self._get_generic_sample_data()
+        tex = tmpl.render_latex(sample_data)
+        self._send_json({"latex": tex, "resume": sample_data.to_dict(), "template": tmpl.name})
 
     def _handle_parse(self, req_data: Dict[str, Any]):
         raw_input = req_data.get("latex") or req_data.get("raw") or ""
@@ -273,7 +315,7 @@ class StudioRequestHandler(http.server.SimpleHTTPRequestHandler):
 def run_server(port: int = 8080, open_browser: bool = True):
     """Starts local server and opens browser."""
     socketserver.TCPServer.allow_reuse_address = True
-    with socketserver.TCPServer(("", port), StudioRequestHandler) as httpd:
+    with socketserver.TCPServer(("127.0.0.1", port), StudioRequestHandler) as httpd:
         url = f"http://localhost:{port}"
         print(f"\n=======================================================")
         print(f"  RESUME FORGE - In-House Reactive Resume Studio")

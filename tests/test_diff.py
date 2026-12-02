@@ -26,11 +26,11 @@ class TestResumeDiffEngine(unittest.TestCase):
         self.assertEqual(res.score_delta, 0)
 
     def test_basics_change_detection(self):
-        self.r2.basics.email = "kanishk_systems@google.com"
+        self.r2.basics.email = "alex.systems@example.com"
         self.r2.basics.phone = "+1 555-0199"
         res = ResumeDiffEngine.diff(self.r1, self.r2)
         self.assertIn("email", res.basics_changed)
-        self.assertEqual(res.basics_changed["email"]["new"], "kanishk_systems@google.com")
+        self.assertEqual(res.basics_changed["email"]["new"], "alex.systems@example.com")
         self.assertIn("phone", res.basics_changed)
 
     def test_work_experience_diff(self):

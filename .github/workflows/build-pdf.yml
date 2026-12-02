@@ -34,21 +34,21 @@ jobs:
         run: |
           mkdir -p output/compiled_resumes
           # Compile canonical example
-          ./bin/resume-forge compile examples/kanishk_cern_fullstack_resume.tex -o output/compiled_resumes/kanishk_cern_fullstack_resume.pdf
+          ./bin/resume-forge compile examples/kanishk_cern_fullstack_resume.tex -o output/compiled_resumes/sample_cern_fullstack_resume.pdf
 
           # Compile all company-tailored variants in variants/
           for var_tex in variants/*.tex; do
             if [ -f "$var_tex" ]; then
               base=$(basename "$var_tex" .tex)
               echo "Compiling variant: $base"
-              ./bin/resume-forge compile "$var_tex" -o "output/compiled_resumes/kanishk_${base}.pdf"
+              ./bin/resume-forge compile "$var_tex" -o "output/compiled_resumes/variant_${base}.pdf"
             fi
           done
 
           # Compile all 7 canonical presentation templates
           for tmpl in cern harvard jakes minimalist quant awesome academic; do
             echo "Compiling template: $tmpl"
-            ./bin/resume-forge compile examples/kanishk_cern_fullstack_resume.tex -t "$tmpl" -o "output/compiled_resumes/kanishk_template_${tmpl}.pdf"
+            ./bin/resume-forge compile examples/kanishk_cern_fullstack_resume.tex -t "$tmpl" -o "output/compiled_resumes/template_${tmpl}.pdf"
           done
 
       - name: Upload PDF Artifacts

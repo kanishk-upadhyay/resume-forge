@@ -22,9 +22,29 @@ share/python-wheels/
 .pytest_cache/
 .DS_Store
 *.pdf
-!examples/kanishk_resume.pdf
 latest_resume.pdf
 /tmp/
 output/
 .venv/
 uv.lock
+
+# Local databases, logs, and environment secrets
+*.db
+*.db-*
+*.sqlite*
+*.log
+.env
+.env.*
+
+# Local daemon/user configs and runtime state
+config.json
+telegram_config.json
+preferences.json
+applications.json
+seen_jobs.json
+inbox_feed.json
+github_highlights.json
+thunderbird_state.json
+
+# Generated CI / test artifacts
+examples/test_resume.json

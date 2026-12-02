@@ -12,23 +12,23 @@ class TestResumeSchema(unittest.TestCase):
     def setUp(self):
         self.resume = ResumeData(
             basics=Basics(
-                name="Kanishk Upadhyay",
+                name="Alex Morgan",
                 label="Fullstack Systems Engineer",
-                email="kanishkupadhyay22@gmail.com",
-                phone="+91 7772034062",
-                url="https://kanishk-upadhyay.github.io/",
+                email="alex.morgan@example.com",
+                phone="+1 (555) 019-2834",
+                url="https://alexmorgan.dev/",
                 summary="Passionate engineer building high-impact systems.",
-                location=Location(city="Bhopal", region="MP", country_code="IN"),
+                location=Location(city="San Francisco", region="CA", country_code="US"),
                 profiles=[
-                    Profile(network="GitHub", username="kanishk-upadhyay", url="https://github.com/kanishk-upadhyay"),
-                    Profile(network="GitLab", username="kanishk0", url="https://gitlab.com/kanishk0")
+                    Profile(network="GitHub", username="alexmorgan", url="https://github.com/alexmorgan"),
+                    Profile(network="GitLab", username="alexmorgan", url="https://gitlab.com/alexmorgan")
                 ]
             ),
             work=[
                 WorkItem(
-                    name="OZ Media",
+                    name="CloudScale Technologies",
                     position="Software Developer Intern",
-                    url="https://ozmedia.example.com",
+                    url="https://cloudscale.example.com",
                     start_date="06/2025",
                     end_date="12/2025",
                     location="Remote",
@@ -37,8 +37,8 @@ class TestResumeSchema(unittest.TestCase):
             ],
             education=[
                 EducationItem(
-                    institution="Barkatullah University",
-                    area="Bhopal",
+                    institution="University of California, Berkeley",
+                    area="San Francisco",
                     study_type="Bachelor of Engineering in Computer Science",
                     start_date="2023",
                     end_date="2027",
@@ -50,7 +50,7 @@ class TestResumeSchema(unittest.TestCase):
                     name="Pokédex",
                     description="Offline-first PWA",
                     keywords=["Vanilla JS", "Service Worker"],
-                    url="https://kanishk-pokedex.surge.sh",
+                    url="https://pokedex-demo.example.com",
                     highlights=["Levenshtein distance fuzzy search"]
                 )
             ],
@@ -61,7 +61,7 @@ class TestResumeSchema(unittest.TestCase):
                 OpenSourceItem(
                     project="GitLab",
                     role="Core Contributor",
-                    url="https://gitlab.com/kanishk0",
+                    url="https://gitlab.com/alexmorgan",
                     highlights=["Implemented Vue.js design tokens."]
                 )
             ]
@@ -70,15 +70,15 @@ class TestResumeSchema(unittest.TestCase):
     def test_to_dict_and_from_dict_roundtrip(self):
         d = self.resume.to_dict()
         self.assertIsInstance(d, dict)
-        self.assertEqual(d["basics"]["name"], "Kanishk Upadhyay")
+        self.assertEqual(d["basics"]["name"], "Alex Morgan")
         self.assertEqual(len(d["basics"]["profiles"]), 2)
-        self.assertEqual(d["work"][0]["name"], "OZ Media")
+        self.assertEqual(d["work"][0]["name"], "CloudScale Technologies")
         self.assertEqual(d["education"][0]["courses"], ["Data Structures", "Operating Systems"])
 
         # Reconstruct
         restored = ResumeData.from_dict(d)
         self.assertEqual(restored.basics.name, self.resume.basics.name)
-        self.assertEqual(restored.basics.location.city, "Bhopal")
+        self.assertEqual(restored.basics.location.city, "San Francisco")
         self.assertEqual(len(restored.work), 1)
         self.assertEqual(restored.work[0].highlights, ["Engineered React/Flask web applications."])
         self.assertEqual(len(restored.open_source), 1)
@@ -87,7 +87,7 @@ class TestResumeSchema(unittest.TestCase):
     def test_json_serialization(self):
         json_str = self.resume.to_json(indent=2)
         parsed_json = json.loads(json_str)
-        self.assertEqual(parsed_json["basics"]["email"], "kanishkupadhyay22@gmail.com")
+        self.assertEqual(parsed_json["basics"]["email"], "alex.morgan@example.com")
 
         restored = ResumeData.from_json(json_str)
         self.assertEqual(restored.basics.email, self.resume.basics.email)

@@ -10,13 +10,13 @@ class TestATSAnalyzer(unittest.TestCase):
     def setUp(self):
         self.data = ResumeData(
             basics=Basics(
-                name="Kanishk Upadhyay",
-                email="kanishk@example.com",
-                phone="+91 7772034062"
+                name="Alex Morgan",
+                email="alex@example.com",
+                phone="+1 (555) 019-2834"
             ),
             work=[
                 WorkItem(
-                    name="OZ Media",
+                    name="CloudScale Technologies",
                     position="Software Developer Intern",
                     start_date="06/2025",
                     end_date="12/2025",
@@ -28,7 +28,7 @@ class TestATSAnalyzer(unittest.TestCase):
             ],
             education=[
                 EducationItem(
-                    institution="Barkatullah University",
+                    institution="University of California, Berkeley",
                     study_type="Bachelor of Engineering in Computer Science",
                     start_date="2023",
                     end_date="2027"

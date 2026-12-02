@@ -21,9 +21,9 @@ public struct RecruiterEmailSheet: View {
 
     private var emailSubject: String {
         if isFollowUp {
-            return "Following up: \(application.role) application / Kanishk Upadhyay (SWE Intern 2027)"
+            return application.followUpEmailSubject()
         } else {
-            return "SWE Intern 2027 / Kanishk Upadhyay (GitLab & Open Source Contributor)"
+            return application.recruiterEmailSubject()
         }
     }
 

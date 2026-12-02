@@ -22,9 +22,9 @@ public struct GitHubRepoListView: View {
                 case "FORKS":
                     return repo.isFork
                 case "SYSTEMS":
-                    return cat.contains("system") || cat.contains("driver") || name.contains("tether") || name.contains("soc") || name.contains("core")
+                    return cat.contains("system") || cat.contains("driver") || cat.contains("kernel") || cat.contains("embedded") || name.contains("driver") || name.contains("kernel") || name.contains("core")
                 case "APPS":
-                    return cat.contains("app") || cat.contains("fullstack") || cat.contains("web") || name.contains("smartspend") || name.contains("resume")
+                    return cat.contains("app") || cat.contains("fullstack") || cat.contains("web") || name.contains("web") || name.contains("app") || name.contains("resume")
                 default:
                     return true
                 }
@@ -162,21 +162,20 @@ private struct RepoRowView: View {
     let repo: GitHubRepo
 
     private var repoIcon: String {
-        let name = repo.repo.lowercased()
         let cat = (repo.category ?? "").lowercased()
-        if name.contains("tether") || cat.contains("driver") || cat.contains("system") {
+        if cat.contains("driver") || cat.contains("system") || cat.contains("kernel") {
             return "cpu.fill"
         }
-        if cat.contains("foss") || name.contains("gitlab") {
+        if repo.isFork || cat.contains("foss") || cat.contains("open_source") {
             return "shippingbox.fill"
         }
         return "laptopcomputer"
     }
 
     private var repoIconColor: Color {
-        let name = repo.repo.lowercased()
-        if name.contains("tether") { return .blue }
-        if name.contains("gitlab") { return .orange }
+        let cat = (repo.category ?? "").lowercased()
+        if cat.contains("driver") || cat.contains("system") || cat.contains("kernel") { return .blue }
+        if repo.isFork || cat.contains("foss") || cat.contains("open_source") { return .orange }
         return .purple
     }
 
@@ -268,12 +267,11 @@ public struct GitHubRepoDetailView: View {
 
     private var repoIcon: String {
         guard let repo = repo else { return "laptopcomputer" }
-        let name = repo.repo.lowercased()
         let cat = (repo.category ?? "").lowercased()
-        if name.contains("tether") || cat.contains("driver") || cat.contains("system") {
+        if cat.contains("driver") || cat.contains("system") || cat.contains("kernel") {
             return "cpu.fill"
         }
-        if cat.contains("foss") || name.contains("gitlab") {
+        if repo.isFork || cat.contains("foss") || cat.contains("open_source") {
             return "shippingbox.fill"
         }
         return "laptopcomputer"
@@ -281,10 +279,17 @@ public struct GitHubRepoDetailView: View {
 
     private var repoIconColor: Color {
         guard let repo = repo else { return .purple }
-        let name = repo.repo.lowercased()
-        if name.contains("tether") { return .blue }
-        if name.contains("gitlab") { return .orange }
+        let cat = (repo.category ?? "").lowercased()
+        if cat.contains("driver") || cat.contains("system") || cat.contains("kernel") { return .blue }
+        if repo.isFork || cat.contains("foss") || cat.contains("open_source") { return .orange }
         return .purple
+    }
+
+    private var originalProjectAttribution: String {
+        if let owner = CandidateProfile.load().nonEmptyName {
+            return "Original Personal Project — Authored & Maintained by \(owner)"
+        }
+        return "Original Personal Project — Authored & Maintained by Repository Owner"
     }
 
     public var body: some View {
@@ -369,7 +374,7 @@ public struct GitHubRepoDetailView: View {
                     Image(systemName: repo.isFork ? "arrow.triangle.branch" : "sparkles")
                         .font(.caption)
                         .foregroundStyle(repo.isFork ? .purple : .green)
-                    Text(repo.isFork ? "Open-Source Upstream Contribution (Fork) — Author of Upstream PRs & Patches" : "Original Personal Project — Authored & Maintained by Kanishk Upadhyay")
+                    Text(repo.isFork ? "Open-Source Upstream Contribution (Fork) — Author of Upstream PRs & Patches" : originalProjectAttribution)
                         .font(.caption)
                         .fontWeight(.semibold)
                         .foregroundStyle(repo.isFork ? .purple : .green)
@@ -493,16 +498,16 @@ public struct GitHubRepoDetailView: View {
         if repo.isFork {
             return "This upstream contribution is prioritized by the ATS Tailor Engine when target roles emphasize production-scale monorepo collaboration, code reviews, and enterprise CI/CD workflows."
         }
-        if cat.contains("system") || cat.contains("driver") || name.contains("tether") || name.contains("soc") || name.contains("core") {
+        if cat.contains("system") || cat.contains("driver") || cat.contains("kernel") || cat.contains("embedded") || name.contains("driver") || name.contains("kernel") || name.contains("core") {
             return "This systems project is dynamically prioritized when target roles require low-level C++, device driver architecture, POSIX concurrency, or performance optimization within the strict 1-page budget."
         }
-        if cat.contains("fullstack") || cat.contains("web") || cat.contains("app") || name.contains("spend") || name.contains("pokedex") {
+        if cat.contains("fullstack") || cat.contains("web") || cat.contains("app") || name.contains("web") || name.contains("app") {
             return "This web and full-stack repository is prioritized when openings demand reactive TypeScript/React architectures, API design, database schemas, and responsive user interfaces."
         }
         if cat.contains("vision") || cat.contains("ai") || cat.contains("ml") {
             return "This computer vision & AI project is prioritized when postings call for machine learning inference, real-time spatial pipelines, telemetry streams, and edge deployment."
         }
-        if cat.contains("backend") || cat.contains("tool") || cat.contains("compiler") || name.contains("resume") || name.contains("blogs") {
+        if cat.contains("backend") || cat.contains("tool") || cat.contains("compiler") || name.contains("resume") || name.contains("cli") {
             return "This backend and compiler tooling repository is prioritized when roles require high-throughput service design, parsing engines, automated testing, and developer infrastructure."
         }
         return "This repository is dynamically evaluated by the ATS Tailor Engine against active job descriptions to match relevant technical keywords and proven production accomplishments."

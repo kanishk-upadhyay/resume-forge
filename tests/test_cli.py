@@ -22,7 +22,7 @@ class TestCLI(unittest.TestCase):
             with patch('sys.stdout', new=StringIO()) as fake_out:
                 main()
                 output = fake_out.getvalue()
-                self.assertIn('"name": "Kanishk Upadhyay"', output)
+                self.assertIn('"name": "Alex Morgan"', output)
                 self.assertIn('"email":', output)
                 self.assertIn(".com", output)
 
@@ -34,7 +34,7 @@ class TestCLI(unittest.TestCase):
                     main()
             self.assertTrue(out_json.exists())
             content = out_json.read_text(encoding="utf-8")
-            self.assertIn("Kanishk", content)
+            self.assertIn("Alex Morgan", content)
 
     def test_cli_export_formats(self):
         for fmt in ["md", "html", "tex"]:
@@ -44,7 +44,7 @@ class TestCLI(unittest.TestCase):
                     out = fake_out.getvalue()
                     self.assertGreater(len(out), 100)
                     if fmt == "md":
-                        self.assertIn("# Kanishk", out)
+                        self.assertIn("# Alex Morgan", out)
                     elif fmt == "html":
                         self.assertIn("<!DOCTYPE html>", out)
                     elif fmt == "tex":
@@ -93,7 +93,7 @@ class TestCLI(unittest.TestCase):
             with patch('sys.stdout', new=StringIO()) as fake_out:
                 main()
                 out = fake_out.getvalue()
-                self.assertIn("KANISHK UPADHYAY", out)
+                self.assertIn("ALEX MORGAN", out)
 
     def test_cli_diff_command(self):
         json_file = str(Path(__file__).parent.parent / "examples" / "resume.json")

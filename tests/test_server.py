@@ -45,7 +45,43 @@ class TestStudioServer(unittest.TestCase):
         resp_data = json.loads(handler.wfile.getvalue().decode("utf-8"))
         self.assertIn("latex", resp_data)
         self.assertIn("resume", resp_data)
-        self.assertIn("Kanishk", resp_data["resume"]["basics"]["name"])
+        self.assertEqual(resp_data["resume"]["basics"]["name"], "Alex Morgan")
+        self.assertEqual(resp_data["resume"]["basics"]["email"], "alex.morgan@example.com")
+        self.assertNotIn("gmail.com", resp_data["latex"])
+        self.assertNotIn("kanishk", resp_data["latex"].lower())
+
+    def test_cors_restricted_to_localhost(self):
+        # Localhost origin allowed
+        h_local = DummyStudioHandler()
+        h_local.headers = {"Origin": "http://localhost:8080"}
+        h_local.path = "/api/templates"
+        h_local.do_GET()
+        self.assertEqual(h_local._response_status, 200)
+        self.assertEqual(h_local._response_headers.get("Access-Control-Allow-Origin"), "http://localhost:8080")
+
+        # External origin must not receive ACAO header
+        h_evil = DummyStudioHandler()
+        h_evil.headers = {"Origin": "https://evil.example"}
+        h_evil.path = "/api/templates"
+        h_evil.do_GET()
+        self.assertEqual(h_evil._response_status, 200)
+        self.assertNotIn("Access-Control-Allow-Origin", h_evil._response_headers)
+
+        # Preflight from external origin rejected
+        h_opt = DummyStudioHandler()
+        h_opt.headers = {"Origin": "https://evil.example"}
+        h_opt.path = "/api/parse"
+        h_opt.do_OPTIONS()
+        self.assertEqual(h_opt._response_status, 403)
+
+    def test_run_server_binds_loopback(self):
+        import resume_forge.web.server as srv
+        mock_httpd = MagicMock()
+        mock_httpd.__enter__.return_value = mock_httpd
+        mock_httpd.serve_forever.side_effect = KeyboardInterrupt()
+        with patch("socketserver.TCPServer", return_value=mock_httpd) as mock_tcp:
+            srv.run_server(port=8765, open_browser=False)
+            mock_tcp.assert_called_once_with(("127.0.0.1", 8765), srv.StudioRequestHandler)
 
     def test_post_parse_endpoint(self):
         sample_tex = r"""

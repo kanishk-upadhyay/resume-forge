@@ -17,7 +17,7 @@ class TestResumeExporter(unittest.TestCase):
     def test_to_latex(self):
         tex = self.exporter.to_latex()
         self.assertIn(r"\begin{document}", tex)
-        self.assertIn("Kanishk", tex)
+        self.assertIn("Alex Morgan", tex)
         self.assertIn(r"\section{Experience}", tex)
         self.assertIn(r"\section{Education}", tex)
         self.assertIn(r"\end{document}", tex)
@@ -26,12 +26,12 @@ class TestResumeExporter(unittest.TestCase):
         html = self.exporter.to_html()
         self.assertIn("<!DOCTYPE html>", html)
         self.assertIn("Latin Modern Roman", html)
-        self.assertIn("Kanishk", html)
+        self.assertIn("Alex Morgan", html)
         self.assertIn("OZ Media", html)
 
     def test_to_markdown(self):
         md = self.exporter.to_markdown()
-        self.assertIn("# Kanishk", md)
+        self.assertIn("# Alex Morgan", md)
         self.assertIn("## Work Experience", md)
         self.assertIn("## Technical Skills", md)
 

@@ -25,20 +25,20 @@ class TestTemplateEngine(unittest.TestCase):
     def setUpClass(cls):
         cls.sample_data = ResumeData(
             basics=Basics(
-                name="Kanishk Upadhyay",
-                email="kanishkupadhyay22@gmail.com",
-                phone="+91 7772034062",
-                location=Location(city="Bhopal, India"),
-                url="https://kanishk.pages.dev/treasures",
+                name="Alex Morgan",
+                email="alex.morgan@example.com",
+                phone="+1 (555) 019-2834",
+                location=Location(city="San Francisco, CA"),
+                url="https://alexmorgan.dev",
                 summary="Systems and backend engineer focused on high-performance C++ and distributed architectures.",
                 profiles=[
-                    Profile(network="GitHub", url="https://github.com/kanishk-upadhyay"),
-                    Profile(network="LinkedIn", url="https://linkedin.com/in/kanishk22")
+                    Profile(network="GitHub", url="https://github.com/alexmorgan"),
+                    Profile(network="LinkedIn", url="https://linkedin.com/in/alexmorgan")
                 ]
             ),
             education=[
                 EducationItem(
-                    institution="Barkatullah University",
+                    institution="University of California, Berkeley",
                     study_type="Bachelor of Engineering (B.E.)",
                     area="Computer Science",
                     start_date="2023",
@@ -48,7 +48,7 @@ class TestTemplateEngine(unittest.TestCase):
             ],
             work=[
                 WorkItem(
-                    name="OZ Media",
+                    name="CloudScale Technologies",
                     position="Software Developer Intern",
                     location="Remote",
                     start_date="Jun 2025",
@@ -61,7 +61,7 @@ class TestTemplateEngine(unittest.TestCase):
             ],
             projects=[
                 ProjectItem(
-                    name="Yatoro",
+                    name="StreamPulse",
                     description="High-throughput C++ asynchronous engine",
                     keywords=["C++20", "FastAPI", "Docker", "Linux"],
                     start_date="2024",
@@ -143,10 +143,10 @@ class TestTemplateEngine(unittest.TestCase):
             self.assertIn(r"\documentclass", tex, f"Template {name} missing documentclass")
             self.assertIn(r"\begin{document}", tex, f"Template {name} missing begin document")
             self.assertIn(r"\end{document}", tex, f"Template {name} missing end document")
-            self.assertTrue("Kanishk" in tex or "KANISHK" in tex, f"Template {name} missing candidate name")
-            self.assertIn("Barkatullah University", tex, f"Template {name} missing education")
-            self.assertIn("OZ Media", tex, f"Template {name} missing company")
-            self.assertIn("Yatoro", tex, f"Template {name} missing project")
+            self.assertTrue("Alex" in tex or "ALEX" in tex, f"Template {name} missing candidate name")
+            self.assertIn("Berkeley", tex, f"Template {name} missing education")
+            self.assertIn("CloudScale", tex, f"Template {name} missing company")
+            self.assertIn("StreamPulse", tex, f"Template {name} missing project")
             self.assertIn("C++20", tex, f"Template {name} missing skill")
 
     def test_all_templates_render_valid_html(self):
@@ -158,9 +158,9 @@ class TestTemplateEngine(unittest.TestCase):
             self.assertIn("<!DOCTYPE html>", html, f"Template {name} missing DOCTYPE")
             self.assertIn("<title>", html, f"Template {name} missing title tag")
             self.assertIn("resume-page", html, f"Template {name} missing resume-page container")
-            self.assertTrue("Kanishk" in html or "KANISHK" in html, f"Template {name} missing candidate name in HTML")
-            self.assertIn("kanishkupadhyay22@gmail.com", html, f"Template {name} missing email")
-            self.assertIn("OZ Media", html, f"Template {name} missing work experience")
+            self.assertTrue("Alex" in html or "ALEX" in html, f"Template {name} missing candidate name in HTML")
+            self.assertIn("alex.morgan@example.com", html, f"Template {name} missing email")
+            self.assertIn("CloudScale", html, f"Template {name} missing work experience")
 
     def test_exporter_delegation_and_backward_compatibility(self):
         """Verifies that ResumeExporter seamlessly delegates to TemplateRegistry."""
@@ -172,7 +172,7 @@ class TestTemplateEngine(unittest.TestCase):
 
         # Explicit Harvard LaTeX
         tex_harvard = exporter.to_latex(template="harvard")
-        self.assertIn("KANISHK UPADHYAY", tex_harvard)
+        self.assertIn("ALEX MORGAN", tex_harvard)
 
         # Explicit Minimalist LaTeX
         tex_min = exporter.to_latex(template="minimalist")

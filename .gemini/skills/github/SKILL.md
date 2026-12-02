@@ -122,7 +122,7 @@ gh repo fork <owner>/<repo> --clone --remote
 gh repo view <owner>/<repo>
 
 # Edit repository settings (e.g. description, homepage):
-gh repo edit --description "In-house resume parser and studio" --homepage "https://kanishk-upadhyay.github.io"
+gh repo edit --description "In-house resume parser and studio" --homepage "https://<owner>.github.io/<repo>"
 ```
 
 ---
@@ -280,13 +280,13 @@ gh release download v1.0.0 -D ./downloads
 
 ```bash
 # Search code across your repositories:
-gh search code "ResumeData.from_dict" --owner kanishk-upadhyay
+gh search code "ResumeData.from_dict" --owner <owner>
 
 # Search commits across a repository:
-gh search commits "auto-fit" -R kanishk-upadhyay/resume-forge
+gh search commits "auto-fit" -R <owner>/resume-forge
 
 # Search pull requests matching keywords:
-gh search prs "diacritics" --state merged -R kanishk-upadhyay/resume-forge
+gh search prs "diacritics" --state merged -R <owner>/resume-forge
 ```
 
 ---
@@ -298,13 +298,13 @@ When no built-in `gh` subcommand exists, `gh api` executes authenticated API que
 ### REST API Examples
 ```bash
 # Get repository metadata:
-gh api repos/kanishk-upadhyay/resume-forge
+gh api repos/<owner>/resume-forge
 
 # Get repository contributors:
-gh api repos/kanishk-upadhyay/resume-forge/contributors
+gh api repos/<owner>/resume-forge/contributors
 
 # Trigger repository dispatch event:
-gh api repos/kanishk-upadhyay/resume-forge/dispatches -X POST -f event_type="build_all"
+gh api repos/<owner>/resume-forge/dispatches -X POST -f event_type="build_all"
 ```
 
 ### GraphQL API Examples
@@ -312,7 +312,7 @@ gh api repos/kanishk-upadhyay/resume-forge/dispatches -X POST -f event_type="bui
 # Fetch latest 5 pull request titles and authors:
 gh api graphql -f query='
 query {
-  repository(owner: "kanishk-upadhyay", name: "resume-forge") {
+  repository(owner: "<owner>", name: "resume-forge") {
     pullRequests(first: 5, states: OPEN) {
       nodes {
         number

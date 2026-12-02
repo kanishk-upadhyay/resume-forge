@@ -221,42 +221,73 @@ public struct Application: Identifiable, Codable, Hashable {
         extractedContactEmail != nil
     }
 
-    public func mailtoURL(recipient: String? = nil) -> URL? {
-        let subject = "SWE Intern 2027 / Kanishk Upadhyay (GitLab & Open Source Contributor)"
+    public func recruiterEmailSubject(profile: CandidateProfile = .load()) -> String {
+        if let name = profile.nonEmptyName {
+            if let headline = profile.nonEmptyHeadline {
+                return "\(role) Application — \(name) (\(headline))"
+            } else if let gradYear = profile.grad_year {
+                return "\(role) Application — \(name) (Class of \(gradYear))"
+            } else {
+                return "\(role) Application — \(name)"
+            }
+        }
+        if let headline = profile.nonEmptyHeadline {
+            return "\(role) Application (\(headline))"
+        }
+        return "\(role) Application"
+    }
+
+    public func followUpEmailSubject(profile: CandidateProfile = .load()) -> String {
+        if let name = profile.nonEmptyName {
+            return "Following up: \(role) application — \(name)"
+        }
+        return "Following up: \(role) application"
+    }
+
+    public func mailtoURL(recipient: String? = nil, profile: CandidateProfile = .load()) -> URL? {
+        let subject = recruiterEmailSubject(profile: profile)
+        let highlightsSection: String
+        if !profile.nonEmptyHighlights.isEmpty {
+            highlightsSection = profile.nonEmptyHighlights.map { "• \($0)" }.joined(separator: "\n")
+        } else {
+            highlightsSection = "I have attached my tailored 1-page resume highlighting relevant engineering projects and technical experience."
+        }
+        let availabilityLine = profile.nonEmptyAvailability
+            ?? "I would welcome the opportunity to share my 1-page resume or discuss how my background aligns with your team."
+
         let body = """
         Hi \(company) team,
 
         I came across your opening for the \(role) role and wanted to reach out directly.
 
-        I'm a pre-final year CS undergraduate (Class of 2027) with zero university attendance constraints and strong systems foundations:
-        • Engineered macOS user-space RNDIS driver in C++23/Swift/libusb (TetherKit) with adaptive polling, slashing CPU from 100.5% to 0.1%.
-        • Patched multithreaded concurrency race condition in Apple swift-log and administered Linux VPS daemons with Nginx & systemd.
-        • Contributed upstream to core GitLab monorepo across enterprise UI and CI workflows (MR !179636, MR !179628).
+        \(profile.backgroundSentence)
 
-        I am available for full-time 3-month summer or 6-month off-cycle engineering internships (zero visa friction—paid as an international contractor via Deel / Wise for remote roles).
+        \(highlightsSection)
 
-        Would love to send over my 1-page resume or contribute a small PR to your codebase.
+        \(availabilityLine)
 
-        Best regards,
-        Kanishk Upadhyay
-        GitHub: https://github.com/kanishk-upadhyay
-        Portfolio: https://kanishk-upadhyay.github.io/
-        Email: code.latter678@aleeas.com | Phone: +91 7772034062
+        \(profile.signatureBlock)
         """
 
-        var components = URLComponents()
-        components.scheme = "mailto"
-        components.path = recipient ?? extractedContactEmail ?? ""
-        components.queryItems = [
-            URLQueryItem(name: "subject", value: subject),
-            URLQueryItem(name: "body", value: body)
-        ]
-        return components.url
+        return buildMailtoURL(recipient: recipient, subject: subject, body: body)
     }
 
-    public func followUpMailtoURL(recipient: String? = nil) -> URL? {
-        let subject = "Following up: \(role) application / Kanishk Upadhyay (SWE Intern 2027)"
+    public func followUpMailtoURL(recipient: String? = nil, profile: CandidateProfile = .load()) -> URL? {
+        let subject = followUpEmailSubject(profile: profile)
         let dateAppliedStr = date_applied ?? "recently"
+        let updateParagraph: String
+        if !profile.nonEmptyHighlights.isEmpty {
+            let bullets = profile.nonEmptyHighlights.map { "• \($0)" }.joined(separator: "\n")
+            let githubSuffix = profile.nonEmptyGithub.map { " on GitHub (\($0))" } ?? ""
+            updateParagraph = "Since applying, I've continued shipping software\(githubSuffix):\n\(bullets)"
+        } else if let github = profile.nonEmptyGithub {
+            updateParagraph = "Since applying, I've continued actively shipping software and open-source updates on GitHub (\(github))."
+        } else {
+            updateParagraph = "I remain very interested in the \(role) role and would appreciate the chance to share any updates or additional context."
+        }
+        let availabilityLine = profile.nonEmptyAvailability
+            ?? "I would love to connect for a brief technical chat or answer any questions about my background."
+
         let body = """
         Hi \(company) recruiting team,
 
@@ -264,18 +295,17 @@ public struct Application: Identifiable, Codable, Hashable {
 
         I applied for the \(role) position on \(dateAppliedStr) and wanted to follow up briefly on my candidacy.
 
-        Since applying, I've continued actively shipping systems software on GitHub (https://github.com/kanishk-upadhyay), including optimizations to TetherKit (user-space macOS RNDIS driver slashing idle CPU from 100.5% to 0.1%) and upstream patches in Apple swift-log.
+        \(updateParagraph)
 
-        I am available for full-time 3-month summer or 6-month off-cycle SWE internships starting anytime, with zero university attendance conflicts.
+        \(availabilityLine)
 
-        Would love to connect for a 10-minute technical chat or answer any questions about my background.
-
-        Best regards,
-        Kanishk Upadhyay
-        GitHub: https://github.com/kanishk-upadhyay
-        Portfolio: https://kanishk-upadhyay.github.io/
-        Email: code.latter678@aleeas.com | Phone: +91 7772034062
+        \(profile.signatureBlock)
         """
+
+        return buildMailtoURL(recipient: recipient, subject: subject, body: body)
+    }
+
+    private func buildMailtoURL(recipient: String?, subject: String, body: String) -> URL? {
         var components = URLComponents()
         components.scheme = "mailto"
         components.path = recipient ?? extractedContactEmail ?? ""

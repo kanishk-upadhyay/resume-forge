@@ -1,13 +1,13 @@
 {
   "basics": {
-    "name": "Kanishk Upadhyay",
+    "name": "Alex Morgan",
     "label": "",
-    "email": "kanishkupadhyay22@gmail.com",
-    "phone": "+91 7772034062",
-    "url": "https://kanishk.pages.dev/treasures",
+    "email": "alex.morgan@example.com",
+    "phone": "+1 (555) 019-2834",
+    "url": "https://alexmorgan.dev",
     "summary": "",
     "location": {
-      "city": "Bhopal, India",
+      "city": "San Francisco, CA",
       "region": "",
       "country_code": "",
       "postal_code": "",
@@ -16,18 +16,18 @@
     "profiles": [
       {
         "network": "GitHub",
-        "username": "kanishk-upadhyay",
-        "url": "https://github.com/kanishk-upadhyay"
+        "username": "alexmorgan",
+        "url": "https://github.com/alexmorgan"
       },
       {
         "network": "GitLab",
-        "username": "kanishk0",
-        "url": "https://gitlab.com/kanishk0"
+        "username": "alexmorgan",
+        "url": "https://gitlab.com/alexmorgan"
       },
       {
         "network": "LinkedIn",
-        "username": "kanishk22",
-        "url": "https://linkedin.com/in/kanishk22"
+        "username": "alexmorgan",
+        "url": "https://linkedin.com/in/alexmorgan"
       }
     ]
   },
@@ -57,7 +57,7 @@
         "Developed interactive clinic analytics dashboards featuring asynchronous state updates and role-based access control.",
         "Integrated resilient RESTful API endpoints for multi-tenant patient record handling with strict input validation."
       ],
-      "location": "Bhopal, India"
+      "location": "San Francisco, CA"
     }
   ],
   "education": [

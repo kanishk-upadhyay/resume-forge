@@ -25,7 +25,7 @@ class TestCoverLetter(unittest.TestCase):
             role="Quant Developer",
             recipient_name="Quant Hiring Team"
         )
-        self.assertEqual(letter.sender.name, "Kanishk Upadhyay")
+        self.assertEqual(letter.sender.name, "Alex Morgan")
         self.assertEqual(letter.recipient.company, "Jane Street")
         self.assertEqual(letter.job_title, "Quant Developer")
         self.assertIn("Jane Street", letter.opening)
@@ -52,7 +52,7 @@ class TestCoverLetter(unittest.TestCase):
             tex = tmpl.render_cover_letter_latex(letter)
             self.assertIn(r"\begin{document}", tex, f"Template {tmpl.name} must produce valid LaTeX.")
             self.assertIn(r"\end{document}", tex)
-            self.assertIn("Kanishk Upadhyay", tex)
+            self.assertIn("Alex Morgan", tex)
             self.assertIn("Google", tex)
 
     def test_html_rendering_across_all_templates(self):
@@ -61,7 +61,7 @@ class TestCoverLetter(unittest.TestCase):
             tmpl = TemplateRegistry.get(tmpl_meta["name"])
             html = tmpl.render_cover_letter_html(letter)
             self.assertIn("<!DOCTYPE html>", html)
-            self.assertIn("Kanishk Upadhyay", html)
+            self.assertIn("Alex Morgan", html)
             self.assertIn("CERN", html)
 
     def test_single_page_pdf_compilation(self):

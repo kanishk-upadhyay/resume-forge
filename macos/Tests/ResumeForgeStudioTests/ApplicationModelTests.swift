@@ -180,12 +180,12 @@ final class ApplicationModelTests: XCTestCase {
           "status": "ok",
           "data": {
             "last_scanned": "2026-12-01T02:51:00",
-            "username": "kanishk-upadhyay",
+            "username": "alexmorgan",
             "total_projects": 2,
             "projects": [
               {
                 "repo": "resume-forge",
-                "url": "https://github.com/kanishk-upadhyay/resume-forge",
+                "url": "https://github.com/alexmorgan/resume-forge",
                 "is_original": true,
                 "category": "compilers_tooling",
                 "primary_language": "Python",
@@ -194,14 +194,14 @@ final class ApplicationModelTests: XCTestCase {
                 "ats_bullets": ["Built AST compiler"]
               },
               {
-                "repo": "TetherKit",
-                "url": "https://github.com/kanishk-upadhyay/TetherKit",
+                "repo": "usb-net-driver",
+                "url": "https://github.com/alexmorgan/usb-net-driver",
                 "is_original": false,
                 "category": "systems_software",
                 "primary_language": "C++",
                 "topics": ["libusb", "rndis"],
                 "stars": 140,
-                "ats_bullets": ["Slashed CPU from 100.5% to 0.1%"]
+                "ats_bullets": ["Reduced idle polling CPU overhead by 90%"]
               }
             ]
           }
@@ -250,13 +250,13 @@ final class ApplicationModelTests: XCTestCase {
           "page_budget_percent": 96,
           "page_status": "Optimal (Single Page)",
           "tailored_projects": ["resume-forge"],
-          "tailored_open_source": ["TetherKit (Upstream Contributor)"]
+          "tailored_open_source": ["example-oss (Upstream Contributor)"]
         }
         """.data(using: .utf8)!
 
         let full = try JSONDecoder().decode(ATSResult.self, from: fullJSON)
         XCTAssertEqual(full.pillars?.core_tech, 95)
-        XCTAssertEqual(full.tailored_open_source?.first, "TetherKit (Upstream Contributor)")
+        XCTAssertEqual(full.tailored_open_source?.first, "example-oss (Upstream Contributor)")
     }
 
     func testResumeDiffResponseDecodesStructuralASTDiff() throws {
@@ -268,7 +268,7 @@ final class ApplicationModelTests: XCTestCase {
           "diff": {
             "work": [
               {
-                "name": "OZ Media",
+                "name": "Acme Corp",
                 "status": "modified",
                 "old_position": "SWE Intern",
                 "new_position": "SWE Intern",
@@ -291,9 +291,9 @@ final class ApplicationModelTests: XCTestCase {
             ],
             "open_source": [
               {
-                "project": "GitLab Core",
+                "project": "OpenSource Core",
                 "status": "added",
-                "bullets": [{"status": "added", "new": "Merged MR !179636"}]
+                "bullets": [{"status": "added", "new": "Merged upstream PR #421"}]
               }
             ],
             "skills_added": {"Systems": ["POSIX", "CMake"]},
@@ -314,6 +314,145 @@ final class ApplicationModelTests: XCTestCase {
         XCTAssertEqual(resp.is_preview, true)
         XCTAssertEqual(resp.diff?.ats?.score_delta, 21)
         XCTAssertEqual(resp.diff?.skills_added?["Systems"], ["POSIX", "CMake"])
-        XCTAssertEqual(resp.diff?.open_source?.first?.project, "GitLab Core")
+        XCTAssertEqual(resp.diff?.open_source?.first?.project, "OpenSource Core")
+    }
+
+    // MARK: - CandidateProfile & Mailto Generation
+
+    func testCandidateProfileLoadsPreferencesJSONAndFallsBackCleanlyWhenMissing() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("resumeforge-tests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        // Missing file -> neutral default
+        let missingURL = tempDir.appendingPathComponent("missing_preferences.json")
+        let fallback = CandidateProfile.load(from: missingURL)
+        XCTAssertEqual(fallback, .neutralDefault)
+        XCTAssertNil(fallback.nonEmptyName)
+        XCTAssertNil(fallback.nonEmptyEmail)
+        XCTAssertNil(fallback.nonEmptyPhone)
+        XCTAssertNil(fallback.nonEmptyGithub)
+
+        // Malformed JSON -> neutral default
+        let malformedURL = tempDir.appendingPathComponent("malformed.json")
+        try Data("{not valid json".utf8).write(to: malformedURL)
+        XCTAssertEqual(CandidateProfile.load(from: malformedURL), .neutralDefault)
+
+        // Valid preferences.json with candidate object
+        let prefsURL = tempDir.appendingPathComponent("preferences.json")
+        let prefsJSON = """
+        {
+          "candidate": {
+            "name": "Alex Morgan",
+            "email": "alex.morgan@example.com",
+            "phone": "+1 555-019-2834",
+            "university": "Example University",
+            "major": "Computer Science",
+            "grad_year": 2027,
+            "github": "https://github.com/alexmorgan",
+            "portfolio": "https://alexmorgan.dev",
+            "headline": "Systems & Open Source",
+            "highlights": [
+              "Built fault-tolerant Raft KV store in Go.",
+              "Contributed CI caching optimizations upstream."
+            ]
+          }
+        }
+        """
+        try Data(prefsJSON.utf8).write(to: prefsURL)
+
+        let loaded = CandidateProfile.load(from: prefsURL)
+        XCTAssertEqual(loaded.nonEmptyName, "Alex Morgan")
+        XCTAssertEqual(loaded.nonEmptyEmail, "alex.morgan@example.com")
+        XCTAssertEqual(loaded.nonEmptyPhone, "+1 555-019-2834")
+        XCTAssertEqual(loaded.nonEmptyUniversity, "Example University")
+        XCTAssertEqual(loaded.nonEmptyMajor, "Computer Science")
+        XCTAssertEqual(loaded.grad_year, 2027)
+        XCTAssertEqual(loaded.nonEmptyGithub, "https://github.com/alexmorgan")
+        XCTAssertEqual(loaded.nonEmptyPortfolio, "https://alexmorgan.dev")
+        XCTAssertEqual(loaded.nonEmptyHighlights.count, 2)
+    }
+
+    func testMailtoAndFollowUpURLGenerationWithAndWithoutPreferences() throws {
+        let app = Application(
+            id: "mail_1",
+            company: "Example Labs",
+            role: "Systems Intern",
+            url: "https://example.com/jobs/1",
+            date_applied: "2026-11-28",
+            notes: "Recruiter: talent@examplelabs.com"
+        )
+
+        // 1) Without preferences.json (neutral defaults)
+        let neutralMailto = app.mailtoURL(profile: .neutralDefault)
+        XCTAssertNotNil(neutralMailto)
+        let neutralComps = try XCTUnwrap(URLComponents(url: neutralMailto!, resolvingAgainstBaseURL: false))
+        XCTAssertEqual(neutralComps.scheme, "mailto")
+        XCTAssertEqual(neutralComps.path, "talent@examplelabs.com")
+
+        let neutralSubject = neutralComps.queryItems?.first(where: { $0.name == "subject" })?.value ?? ""
+        let neutralBody = neutralComps.queryItems?.first(where: { $0.name == "body" })?.value ?? ""
+        XCTAssertEqual(neutralSubject, "Systems Intern Application")
+        XCTAssertTrue(neutralBody.contains("Hi Example Labs team,"))
+        XCTAssertTrue(neutralBody.contains("Systems Intern"))
+        XCTAssertTrue(neutralBody.contains("Your Name"))
+        XCTAssertFalse(neutralBody.contains("Email:"))
+        XCTAssertFalse(neutralBody.contains("Phone:"))
+        XCTAssertFalse(neutralBody.contains("GitHub:"))
+
+        let neutralFollowUp = app.followUpMailtoURL(profile: .neutralDefault)
+        let neutralFollowComps = try XCTUnwrap(URLComponents(url: neutralFollowUp!, resolvingAgainstBaseURL: false))
+        let neutralFollowSubject = neutralFollowComps.queryItems?.first(where: { $0.name == "subject" })?.value ?? ""
+        let neutralFollowBody = neutralFollowComps.queryItems?.first(where: { $0.name == "body" })?.value ?? ""
+        XCTAssertEqual(neutralFollowSubject, "Following up: Systems Intern application")
+        XCTAssertTrue(neutralFollowBody.contains("2026-11-28"))
+        XCTAssertTrue(neutralFollowBody.contains("Your Name"))
+
+        // 2) With loaded preferences.json profile
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("resumeforge-mailto-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let prefsURL = tempDir.appendingPathComponent("preferences.json")
+        let prefsJSON = """
+        {
+          "candidate": {
+            "name": "Alex Morgan",
+            "email": "alex.morgan@example.com",
+            "phone": "+1 555-019-2834",
+            "university": "Example University",
+            "major": "Computer Science",
+            "grad_year": 2027,
+            "github": "https://github.com/alexmorgan",
+            "portfolio": "https://alexmorgan.dev",
+            "highlights": ["Engineered low-latency telemetry daemon in Rust."]
+          }
+        }
+        """
+        try Data(prefsJSON.utf8).write(to: prefsURL)
+        let profile = CandidateProfile.load(from: prefsURL)
+
+        let customMailto = app.mailtoURL(recipient: "hiring@examplelabs.com", profile: profile)
+        let customComps = try XCTUnwrap(URLComponents(url: customMailto!, resolvingAgainstBaseURL: false))
+        XCTAssertEqual(customComps.path, "hiring@examplelabs.com")
+
+        let customSubject = customComps.queryItems?.first(where: { $0.name == "subject" })?.value ?? ""
+        let customBody = customComps.queryItems?.first(where: { $0.name == "body" })?.value ?? ""
+        XCTAssertEqual(customSubject, "Systems Intern Application — Alex Morgan (Class of 2027)")
+        XCTAssertTrue(customBody.contains("Alex Morgan"))
+        XCTAssertTrue(customBody.contains("https://github.com/alexmorgan"))
+        XCTAssertTrue(customBody.contains("https://alexmorgan.dev"))
+        XCTAssertTrue(customBody.contains("Email: alex.morgan@example.com | Phone: +1 555-019-2834"))
+        XCTAssertTrue(customBody.contains("Engineered low-latency telemetry daemon in Rust."))
+
+        let customFollowUp = app.followUpMailtoURL(profile: profile)
+        let customFollowComps = try XCTUnwrap(URLComponents(url: customFollowUp!, resolvingAgainstBaseURL: false))
+        let customFollowSubject = customFollowComps.queryItems?.first(where: { $0.name == "subject" })?.value ?? ""
+        let customFollowBody = customFollowComps.queryItems?.first(where: { $0.name == "body" })?.value ?? ""
+        XCTAssertEqual(customFollowSubject, "Following up: Systems Intern application — Alex Morgan")
+        XCTAssertTrue(customFollowBody.contains("https://github.com/alexmorgan"))
+        XCTAssertTrue(customFollowBody.contains("Engineered low-latency telemetry daemon in Rust."))
     }
 }

@@ -316,7 +316,7 @@ Task:
 Refine each candidate bullet point to strictly follow the Google XYZ formula:
 "Accomplished [X] as measured by [Y] by doing [Z]"
 Rules:
-1. Zero hallucination: Ground all claims strictly in the provided bullets (TetherKit, SmartSpend, etc.).
+1. Zero hallucination: Ground all claims strictly in the provided candidate bullets.
 2. Emphasize quantifiable performance metrics, strong technical action verbs, and matching systems/software skills.
 3. Crucial Attribution Rule: For "open_source" sections, the candidate is an UPSTREAM CONTRIBUTOR (authored PRs, patches, bug fixes). NEVER rephrase an open-source contribution to sound like the candidate created or owns the entire upstream project. Preserve phrasing like "Authored upstream PRs...", "Patched concurrency defect in upstream...", "Contributed...".
 4. Keep each bullet concise and impactful (under 2 lines).

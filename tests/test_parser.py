@@ -22,16 +22,16 @@ class TestLatexResumeParser(unittest.TestCase):
 
     def test_parse_basics(self):
         basics = self.data.basics
-        self.assertIn("Kanishk", basics.name)
+        self.assertIn("Alex Morgan", basics.name)
         self.assertIn("@", basics.email)
         self.assertIn(".com", basics.email)
-        self.assertIn("7772034062", basics.phone)
-        self.assertIn("Bhopal", basics.location.city)
+        self.assertIn("555", basics.phone)
+        self.assertIn("San Francisco", basics.location.city)
         
         # Check profiles
         urls = [p.url for p in basics.profiles] + [basics.url]
-        self.assertTrue(any("github.com/kanishk-upadhyay" in u for u in urls))
-        self.assertTrue(any("gitlab.com/kanishk0" in u for u in urls))
+        self.assertTrue(any("github.com/alexmorgan" in u for u in urls))
+        self.assertTrue(any("gitlab.com/alexmorgan" in u for u in urls))
 
     def test_parse_education(self):
         self.assertGreaterEqual(len(self.data.education), 1)

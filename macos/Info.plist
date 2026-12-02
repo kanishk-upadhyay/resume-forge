@@ -5,7 +5,7 @@
     <key>CFBundleExecutable</key>
     <string>ResumeForgeStudio</string>
     <key>CFBundleIdentifier</key>
-    <string>com.kanishk.resumeforge.studio</string>
+    <string>io.github.resumeforge.studio</string>
     <key>CFBundleName</key>
     <string>ResumeForge Studio</string>
     <key>CFBundleDisplayName</key>

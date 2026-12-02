@@ -74,12 +74,12 @@ class DaemonTestBase(unittest.TestCase):
         (self.tmp_path / "github_highlights.json").write_text(
             json.dumps({
                 "last_scanned": "2026-12-01T02:51:00",
-                "username": "kanishk-upadhyay",
+                "username": "alexmorgan",
                 "total_projects": 3,
                 "projects": [
                     {
-                        "repo": "TetherKit",
-                        "url": "https://github.com/kanishk-upadhyay/TetherKit",
+                        "repo": "usb-net-driver",
+                        "url": "https://github.com/alexmorgan/usb-net-driver",
                         "is_original": False,
                         "is_fork": True,
                         "role": "Upstream Contributor",
@@ -108,7 +108,7 @@ class DaemonTestBase(unittest.TestCase):
                     },
                     {
                         "repo": "resume-forge",
-                        "url": "https://github.com/kanishk-upadhyay/resume-forge",
+                        "url": "https://github.com/alexmorgan/resume-forge",
                         "is_original": True,
                         "is_fork": False,
                         "role": "Author & Lead Developer",
@@ -117,7 +117,7 @@ class DaemonTestBase(unittest.TestCase):
                         "topics": ["python", "ast", "pdf", "latex"],
                         "stars": 25,
                         "ats_bullets": [
-                            "Engineered AST LaTeX resume parser and single-page PDF compiler with 168 unit tests."
+                            "Engineered AST LaTeX resume parser and single-page PDF compiler with unit tests."
                         ]
                     }
                 ]
@@ -390,6 +390,52 @@ class TestTrackerEngineAndAPI(DaemonTestBase):
         self.assertEqual(updated["confirmation_url"], "https://acme.com/receipt/123")
         self.assertEqual(updated["candidate_id"], "ACME-9988")
 
+    def test_tracker_cors_policy_allows_local_extensions_and_blocks_external(self):
+        for origin in (
+            "http://localhost:8080",
+            "http://127.0.0.1:5999",
+            "null",
+            "moz-extension://1234-abcd",
+            "chrome-extension://abcd1234",
+        ):
+            h = self._make_handler("/health")
+            h.headers = {"Origin": origin}
+            h.do_GET()
+            self.assertEqual(h._status, 200)
+            self.assertEqual(h._headers.get("Access-Control-Allow-Origin"), origin)
+
+        # Untrusted external web origin must not get ACAO
+        h_evil = self._make_handler("/api/applications")
+        h_evil.headers = {"Origin": "https://evil.example"}
+        h_evil.do_GET()
+        self.assertEqual(h_evil._status, 200)
+        self.assertNotIn("Access-Control-Allow-Origin", h_evil._headers)
+
+        # Untrusted OPTIONS preflight rejected
+        h_opt = self._make_handler("/api/applications")
+        h_opt.headers = {"Origin": "https://evil.example"}
+        h_opt.do_OPTIONS()
+        self.assertEqual(h_opt._status, 403)
+
+    def test_execute_auto_tailor_enforces_canonical_email(self):
+        (self.tmp_path / "preferences.json").write_text(
+            json.dumps({"candidate": {"email": "canonical.alias@example.com"}}),
+            encoding="utf-8"
+        )
+        self.ledger.upsert_application(
+            app_id="email_test_1",
+            company="TestCo",
+            role="Backend Intern",
+            url="https://testco.example/1",
+            status="DISCOVERED"
+        )
+        with patch("resume_forge.core.compiler.ResumeCompiler.compile_resume", return_value=True) as mock_compile, \
+             patch("resume_forge.core.tailor.BulletTailor.tailor", return_value={"suggestions": []}):
+            res = self.tracker.execute_auto_tailor("email_test_1", job_description="Python Linux")
+            self.assertEqual(res["status"], "ok")
+            compiled_data = mock_compile.call_args[0][0]
+            self.assertEqual(compiled_data.basics.email, "canonical.alias@example.com")
+
 
 class TestTelegramBridgeAndScout(DaemonTestBase):
 
@@ -460,7 +506,7 @@ class TestTelegramBridgeAndScout(DaemonTestBase):
             self.assertIn("Recent Pipeline Openings", sent_messages[-1][1])
 
             # URL ingestion with mocked JD fetch + fake compiled PDF
-            fake_pdf = self.tmp_path / "resumes" / "Kanishk_fake.pdf"
+            fake_pdf = self.tmp_path / "resumes" / "Candidate_fake.pdf"
             fake_pdf.parent.mkdir(parents=True, exist_ok=True)
             fake_pdf.write_bytes(b"%PDF-1.4\n%%EOF")
 
@@ -495,6 +541,41 @@ class TestTelegramBridgeAndScout(DaemonTestBase):
 
         verified_mailto = scout.generate_mailto("CERN", "Technical Student", contact_email="recruiting@cern.ch")
         self.assertTrue(verified_mailto.startswith("mailto:recruiting@cern.ch?"))
+
+    def test_leak_detector_scans_tex_helper_and_repo_cleanliness(self):
+        import leak_detector
+
+        fake_repo = self.tmp_path / "repo"
+        fake_repo.mkdir()
+        (fake_repo / "config.json").write_text("{}", encoding="utf-8")
+        (fake_repo / "telegram_config.json").write_text("{}", encoding="utf-8")
+        (fake_repo / "applications.db").write_text("", encoding="utf-8")
+        (fake_repo / "inbox_feed.json").write_text("{}", encoding="utf-8")
+        (fake_repo / "github_highlights.json").write_text("{}", encoding="utf-8")
+        (fake_repo / "thunderbird_state.json").write_text("{}", encoding="utf-8")
+        (fake_repo / "daemon.log").write_text("log", encoding="utf-8")
+        (fake_repo / ".env").write_text("SECRET=1", encoding="utf-8")
+
+        resumes_dir = self.tmp_path / "resumes"
+        resumes_dir.mkdir(exist_ok=True)
+        (resumes_dir / "leaked.tex").write_text("Email: leaked.personal@gmail.com", encoding="utf-8")
+        (self.tmp_path / "zen_autofill_helper.html").write_text("<p>other.user@gmail.com</p>", encoding="utf-8")
+        (self.tmp_path / "base_resume.tex").write_text("Email: base.leak@gmail.com", encoding="utf-8")
+
+        report = leak_detector.LeakReport()
+        with patch.object(leak_detector, "CONFIG_DIR", self.tmp_path), \
+             patch.object(leak_detector, "PREFS_FILE", self.tmp_path / "preferences.json"), \
+             patch.object(leak_detector, "RESUME_DIR", resumes_dir), \
+             patch.object(leak_detector, "REPO_DIR", fake_repo):
+            leak_detector.audit_privacy_and_emails(report)
+            leak_detector.audit_repository_cleanliness(report)
+
+        joined = "\n".join(report.details)
+        self.assertIn("leaked.tex", joined)
+        self.assertIn("zen_autofill_helper.html", joined)
+        self.assertIn("base_resume.tex", joined)
+        for artifact in ("config.json", "telegram_config.json", "applications.db", "inbox_feed.json", "github_highlights.json", "thunderbird_state.json", "daemon.log", ".env"):
+            self.assertIn(artifact, joined)
 
 
 if __name__ == "__main__":
