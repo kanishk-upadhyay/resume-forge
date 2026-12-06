@@ -9,8 +9,9 @@ from resume_forge.core.hunter import (
     JobHunter, JobPosting, HunterPreferences, BaseATSProvider, ATSProviderRegistry,
     AmazonProvider, SmartRecruitersProvider,
     GreenhouseProvider, LeverProvider, AshbyProvider, WorkdayProvider,
-    AikyamProvider, HNHiringProvider, RSSFeedProvider, _clean_html,
-    _match_seniority, _match_experience, _match_role
+    AikyamProvider, HNHiringProvider, RSSFeedProvider,
+    SarthzkTrackerProvider, SimplifyJobsProvider, _clean_html,
+    _match_seniority, _match_experience, _match_role, _match_location
 )
 
 
@@ -622,7 +623,263 @@ class TestJobHunter(unittest.TestCase):
                 self.assertIsNone(ATSProviderRegistry.get("broken"))
                 self.assertIsNone(ATSProviderRegistry.get("hidden"))
 
+    def test_role_word_boundaries_and_fellow_isolation(self):
+        """Verifies _match_role rejects 'Internal'/'International' and isolates 'Fellow'."""
+        self.assertFalse(_match_role("Internal Audit Specialist", "intern, internship"))
+        self.assertFalse(_match_role("International Tax Analyst", "intern, internship"))
+        self.assertFalse(_match_role("Teaching Fellow - Humanities", "intern, student"))
+        self.assertTrue(_match_role("Research Fellow", "fellow"))
+        self.assertTrue(_match_role("Software Engineering Interns 2027", "intern"))
 
+    def test_clean_html_unescapes_entities(self):
+        """Verifies double-encoded HTML tags and entities decode properly."""
+        raw = "&lt;p&gt;C&#x2F;C++ &amp;amp; Systems&lt;&#x2F;p&gt;"
+        cleaned = _clean_html(raw)
+        self.assertNotIn("&lt;", cleaned)
+        self.assertNotIn("&#x2F;", cleaned)
+        self.assertEqual(cleaned, "C/C++ & Systems")
+
+    @patch("urllib.request.urlopen")
+    def test_workday_multirole_tenant_and_limit_20(self, mock_urlopen):
+        """Verifies WorkdayProvider uses tenant from host, limit=20, and clean searchText."""
+        seen_urls = []
+        seen_payloads = []
+
+        def fake_urlopen(req, timeout=10):
+            seen_urls.append(req.full_url)
+            seen_payloads.append(json.loads(req.data.decode("utf-8")))
+            resp = MagicMock()
+            resp.read.return_value = json.dumps({
+                "total": 1,
+                "jobPostings": [
+                    {
+                        "title": "Software Engineering Intern",
+                        "externalPath": "/job/Bengaluru-India/SWE-Intern_R-999",
+                        "locationsText": "Bengaluru, India",
+                        "bulletFields": ["R-999"],
+                    }
+                ],
+            }).encode("utf-8")
+            cm = MagicMock()
+            cm.__enter__.return_value = resp
+            return cm
+
+        mock_urlopen.side_effect = fake_urlopen
+        provider = WorkdayProvider("samsung")
+        jobs = provider.fetch_jobs(role="intern, internship, student", location="India, Remote", limit=30)
+
+        self.assertEqual(len(jobs), 1)
+        self.assertEqual(jobs[0].id, "R-999")
+        self.assertIn("/wday/cxs/sec/Samsung_Careers/jobs", seen_urls[0])
+        self.assertEqual(seen_payloads[0]["limit"], 20)
+        self.assertEqual(seen_payloads[0]["searchText"], "intern india")
+
+    @patch("urllib.request.urlopen")
+    def test_sarthzk_tracker_provider_mock(self, mock_urlopen):
+        """Verifies SarthzkTrackerProvider filters open non-US/India/Remote roles cleanly."""
+        payload = [
+            {
+                "id": "sz-1",
+                "title": "Software Engineer Intern",
+                "company": "Razorpay",
+                "status": "open",
+                "category": "swe",
+                "is_remote": False,
+                "locations": None,
+                "url": "https://example.com/sz-1",
+                "source": "github",
+            },
+            {
+                "id": "sz-2",
+                "title": "Backend Intern",
+                "company": "GlobalRemoteCo",
+                "status": "open",
+                "category": "swe",
+                "is_remote": True,
+                "locations": None,
+                "url": "https://example.com/sz-2",
+                "source": "github",
+            },
+            {
+                "id": "sz-3",
+                "title": "Closed Role",
+                "company": "ClosedCo",
+                "status": "closed",
+                "category": "swe",
+                "is_remote": False,
+                "locations": ["India"],
+                "url": "https://example.com/sz-3",
+            },
+            {
+                "id": "sz-4",
+                "title": "US Only Remote Intern",
+                "company": "USCo",
+                "status": "open",
+                "category": "swe",
+                "is_remote": True,
+                "locations": ["Remote in USA"],
+                "url": "https://example.com/sz-4",
+            },
+        ]
+        mock_resp = MagicMock()
+        mock_resp.read.return_value = json.dumps(payload).encode("utf-8")
+        mock_urlopen.return_value.__enter__.return_value = mock_resp
+
+        provider = SarthzkTrackerProvider()
+        jobs = provider.fetch_jobs(role="intern, student", location="India, Remote", limit=10)
+        self.assertEqual([j.id for j in jobs], ["sz-1", "sz-2"])
+        self.assertEqual(jobs[0].location, "India")
+        self.assertEqual(jobs[1].location, "Remote")
+
+    @patch("urllib.request.urlopen")
+    def test_simplify_jobs_provider_mock(self, mock_urlopen):
+        """Verifies SimplifyJobsProvider enforces Class of 2027 Bachelor's, sponsorship, and non-US location."""
+        payload = [
+            {
+                "id": "sim-1",
+                "title": "Software Engineer Intern",
+                "company_name": "Atlassian",
+                "active": True,
+                "is_visible": True,
+                "category": "Software",
+                "sponsorship": "Offers Sponsorship",
+                "degrees": ["Bachelor's"],
+                "locations": ["Bengaluru, India"],
+                "terms": ["Summer 2027"],
+                "url": "https://atlassian.com/jobs/1",
+            },
+            {
+                "id": "sim-2",
+                "title": "Systems Intern",
+                "company_name": "BlockedUS",
+                "active": True,
+                "is_visible": True,
+                "category": "Software",
+                "sponsorship": "Does NOT offer Sponsorship",
+                "degrees": ["Bachelor's"],
+                "locations": ["Remote"],
+                "url": "https://blocked.com/jobs/2",
+            },
+            {
+                "id": "sim-3",
+                "title": "Research Scientist Intern",
+                "company_name": "PhDOnly",
+                "active": True,
+                "is_visible": True,
+                "category": "AI/ML/Data",
+                "sponsorship": "Offers Sponsorship",
+                "degrees": ["PhD", "Master's"],
+                "locations": ["India"],
+                "url": "https://phd.com/jobs/3",
+            },
+            {
+                "id": "sim-4",
+                "title": "Remote US Intern",
+                "company_name": "USRemote",
+                "active": True,
+                "is_visible": True,
+                "category": "Software",
+                "sponsorship": "Other",
+                "degrees": ["Bachelor's"],
+                "locations": ["Remote in USA"],
+                "url": "https://usremote.com/jobs/4",
+            },
+        ]
+        mock_resp = MagicMock()
+        mock_resp.read.return_value = json.dumps(payload).encode("utf-8")
+        mock_urlopen.return_value.__enter__.return_value = mock_resp
+
+        provider = SimplifyJobsProvider()
+        jobs = provider.fetch_jobs(role="intern, student", location="India, Remote", limit=10)
+        self.assertEqual([j.id for j in jobs], ["sim-1"])
+
+        all_names = [p.name for p in JobHunter(company="all").get_providers()]
+        self.assertIn("sarthzk", all_names)
+        self.assertIn("simplify", all_names)
+
+    def test_location_us_state_ca_does_not_match_canada(self):
+        """Verifies California ', CA' never falsely matches 'Canada'."""
+        self.assertFalse(_match_location("San Jose, CA", "India, Canada, Remote"))
+        self.assertFalse(_match_location("Palo Alto, CA", "Canada"))
+        self.assertTrue(_match_location("Montreal, QC, Canada", "Canada"))
+        self.assertTrue(_match_location("DE-Berlin-Trion Building", "Germany"))
+
+    def test_location_country_aliases_and_geo_filters(self):
+        """Country names/ISO codes and 'Worldwide' resolve without state collisions."""
+        self.assertTrue(_match_location("Toronto, ON", "Canada"))
+        self.assertTrue(_match_location("Bengaluru, India", "IN"))
+        self.assertTrue(_match_location("Berlin, Germany", "DE"))
+        self.assertTrue(_match_location("London, United Kingdom", "UK"))
+        self.assertTrue(_match_location("Zurich, Switzerland", "CH"))
+        self.assertTrue(_match_location("Tokyo, Japan", "JP"))
+        self.assertTrue(_match_location("San Jose, CA", "United States"))
+        self.assertFalse(_match_location("Bengaluru, IN", "United States"))
+        # "Worldwide" is an explicit opt-in to every location.
+        self.assertTrue(_match_location("San Jose, CA", "Worldwide"))
+        # US denylist catches common remote-US spellings.
+        self.assertTrue(_match_location("Remote - US", "United States"))
+        self.assertTrue(_match_location("Austin, TX", "USA"))
+
+    def test_preferences_exclude_locations_roundtrip(self):
+        prefs = HunterPreferences(
+            locations=["India", "Remote"],
+            exclude_locations=["United States", "USA"],
+            remote_only=True,
+        )
+        restored = HunterPreferences.from_json(prefs.to_json())
+        self.assertEqual(restored.exclude_locations, ["United States", "USA"])
+        self.assertTrue(restored.remote_only)
+
+    def test_hunt_applies_exclude_locations_gate(self):
+        """The final hunt gate must reject excluded countries even if a provider returns them."""
+
+        class GeoProvider(BaseATSProvider):
+            name = "geotest"
+
+            def fetch_jobs(self, role="", location="", limit=10):
+                return [
+                    JobPosting(id="us-1", title="Software Engineer Intern", company="US Co",
+                               ats_type="geotest", location="Remote - US",
+                               url="https://example.com/us-1", apply_url="https://example.com/us-1",
+                               description="Remote role."),
+                    JobPosting(id="in-1", title="Software Engineer Intern", company="India Co",
+                               ats_type="geotest", location="Bengaluru, India",
+                               url="https://example.com/in-1", apply_url="https://example.com/in-1",
+                               description="Onsite role."),
+                ]
+
+        JobHunter.register_provider("geotest", GeoProvider)
+        hunter = JobHunter(provider="geotest", role="intern",
+                           exclude_locations=["United States"])
+        postings = hunter.hunt()
+        self.assertEqual([p.id for p in postings], ["in-1"])
+
+
+    @patch("urllib.request.urlopen")
+    def test_sarthzk_drops_mislabeled_it_plm_iam_swe_roles(self, mock_urlopen):
+        """Tracker rows labeled 'swe' but titled IT/PLM/IAM must not pollute engineering hunts."""
+        payload = [
+            {"id": "jc-1", "title": "IT Intern", "company": "Johnson Controls",
+             "status": "open", "category": "swe", "is_remote": False,
+             "locations": ["Pune, India"], "url": "https://example.com/jc-1"},
+            {"id": "jc-2", "title": "PLM Intern", "company": "Johnson Controls",
+             "status": "open", "category": "swe", "is_remote": False,
+             "locations": ["Pune, India"], "url": "https://example.com/jc-2"},
+            {"id": "jc-3", "title": "IAM Intern", "company": "Johnson Controls",
+             "status": "open", "category": "swe", "is_remote": False,
+             "locations": ["Pune, India"], "url": "https://example.com/jc-3"},
+            {"id": "swe-1", "title": "Software Engineer Intern", "company": "Razorpay",
+             "status": "open", "category": "swe", "is_remote": False,
+             "locations": ["Bengaluru, India"], "url": "https://example.com/swe-1"},
+        ]
+        mock_resp = MagicMock()
+        mock_resp.read.return_value = json.dumps(payload).encode("utf-8")
+        mock_urlopen.return_value.__enter__.return_value = mock_resp
+
+        jobs = SarthzkTrackerProvider("https://example.com/feed").fetch_jobs(
+            role="intern, student", location="India, Remote", limit=10
+        )
+        self.assertEqual([j.id for j in jobs], ["swe-1"])
 
 
 if __name__ == "__main__":

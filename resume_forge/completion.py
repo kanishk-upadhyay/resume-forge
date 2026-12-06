@@ -6,19 +6,21 @@ COMMANDS = [
     "hunt", "tailor", "variant", "template", "studio", "completion"
 ]
 
-TEMPLATES = [
-    "cern", "harvard", "jakes", "minimalist", "quant", "awesome", "academic"
-]
+def _template_names():
+    """Reads the live template registry so completions never drift from code."""
+    from .templates import TemplateRegistry
+    return TemplateRegistry.get_template_names()
 
 
 def generate_bash_completion() -> str:
+    templates = " ".join(_template_names())
     return f"""# bash completion for resume-forge
 _resume_forge_completion() {{
     local cur prev words cword
     _init_completion || return
 
     local commands="{' '.join(COMMANDS)}"
-    local templates="{' '.join(TEMPLATES)}"
+    local templates="{templates}"
 
     case "${{prev}}" in
         -t|--template)
@@ -66,12 +68,13 @@ complete -F _resume_forge_completion resume-forge
 
 
 def generate_zsh_completion() -> str:
+    templates = " ".join(_template_names())
     return f"""#compdef resume-forge
 
 _resume_forge() {{
     local -a commands templates formats
     commands=({' '.join(COMMANDS)})
-    templates=({' '.join(TEMPLATES)})
+    templates=({templates})
     formats=(pdf tex json html md png webp)
 
     _arguments -C \\
@@ -89,7 +92,7 @@ _resume_forge() {{
                         '-o[Output destination path]:file:_files' \\
                         '-t[Selected template]:template:($templates)' \\
                         '--template[Selected template]:template:($templates)' \\
-                        '--all-templates[Compile all 7 templates simultaneously]' \\
+                        '--all-templates[Compile every registered template simultaneously]' \\
                         '-f[Format (pdf, png, webp)]:format:($formats)' \\
                         '--format[Format (pdf, png, webp)]:format:($formats)' \\
                         '--dpi[DPI for image export (default: 300)]' \\
@@ -139,9 +142,10 @@ _resume_forge "$@"
 
 
 def generate_fish_completion() -> str:
+    templates = " ".join(_template_names())
     return f"""# fish completion for resume-forge
 set -l commands {' '.join(COMMANDS)}
-set -l templates {' '.join(TEMPLATES)}
+set -l templates {templates}
 
 complete -c resume-forge -f
 complete -c resume-forge -n "__fish_use_subcommand" -a "$commands"
@@ -154,5 +158,5 @@ complete -c resume-forge -s f -l format -x -a "pdf tex json html md png webp"
 complete -c resume-forge -n "__fish_seen_subcommand_from template" -a "list info $templates"
 complete -c resume-forge -n "__fish_seen_subcommand_from letter" -a "create compile export"
 complete -c resume-forge -n "__fish_seen_subcommand_from diff" -l json -d "Export JSON diff"
-complete -c resume-forge -n "__fish_seen_subcommand_from compile" -l all-templates -d "Compile all 7 templates"
+complete -c resume-forge -n "__fish_seen_subcommand_from compile" -l all-templates -d "Compile every registered template"
 """

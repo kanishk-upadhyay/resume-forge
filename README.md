@@ -70,7 +70,7 @@ Initialize a starter resume and job hunt preferences profile interactively (or p
 # Render high-DPI PNG screenshot for portfolios
 ./bin/resume-forge compile resume.tex -f png --dpi 300 -o resume.png
 
-# Batch-compile all 7 canonical templates simultaneously
+# Batch-compile every registered template simultaneously
 ./bin/resume-forge compile resume.tex --all-templates -o output/dist/
 ```
 
@@ -182,7 +182,16 @@ Query official public JSON endpoints directly with zero scrapers:
 
 # Export verified listings as JSON
 ./bin/resume-forge hunt --provider greenhouse --company stripe --json
+
+# Geographic filters: keep India/Remote, reject US-only remote postings
+./bin/resume-forge hunt --location "India,Remote,Worldwide" \
+  --exclude-location "United States,USA"
+
+# Only explicitly remote postings
+./bin/resume-forge hunt --remote-only
 ```
+
+`hunt` also reads `locations`, `exclude_locations`, `remote_only`, and `custom_boards` from a JSON profile via `--profile preferences.json`, so the same filters apply to scheduled runs.
 
 Shell autocompletion scripts are also available:
 ```bash

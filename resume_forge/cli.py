@@ -23,6 +23,29 @@ from .templates import TemplateRegistry
 from .completion import generate_bash_completion, generate_zsh_completion, generate_fish_completion
 
 
+def _template_names():
+    """Canonical template names, sourced from the registry to avoid drift."""
+    return TemplateRegistry.get_template_names()
+
+
+def _provider_names():
+    """Canonical provider names plus aliases, sourced from the registry."""
+    from .providers.registry import ATSProviderRegistry
+    return ["all"] + ATSProviderRegistry.all_names(discover=False)
+
+
+def _batch_output_dir(raw, default: str) -> Path:
+    """Batch modes always write into a directory; strip a stray file extension."""
+    if not raw:
+        return Path(default)
+    out = Path(raw)
+    if out.suffix.lower() in {
+        ".pdf", ".png", ".webp", ".jpg", ".jpeg",
+        ".tex", ".latex", ".json", ".html", ".md", ".markdown",
+    }:
+        out = out.with_suffix("")
+    return out
+
 
 def load_resume(input_path: str) -> ResumeData:
     path = Path(input_path)
@@ -68,13 +91,9 @@ def cmd_compile(args):
 
     # Batch all templates
     if getattr(args, "all_templates", False):
-        raw_out = args.output
-        if raw_out and not raw_out.endswith(f".{fmt}"):
-            out_dir = Path(raw_out)
-        else:
-            out_dir = Path("compiled_templates")
+        out_dir = _batch_output_dir(args.output, "compiled_templates")
         out_dir.mkdir(parents=True, exist_ok=True)
-        print(f"Compiling all 7 templates to '{out_dir}/' in format '{fmt}'...")
+        print(f"Compiling all {len(_template_names())} templates to '{out_dir}/' in format '{fmt}'...")
         results = compiler.compile_all_templates(
             data=resume_data,
             output_dir=out_dir,
@@ -148,7 +167,7 @@ def cmd_export(args):
     fmt = args.format.lower()
 
     if getattr(args, "all_templates", False):
-        out_dir = Path(args.output or "exported_templates")
+        out_dir = _batch_output_dir(args.output, "exported_templates")
         out_dir.mkdir(parents=True, exist_ok=True)
         print(f"Exporting all templates to '{out_dir}/' in format '{fmt}'...")
         for tmpl_meta in TemplateRegistry.list_templates():
@@ -335,6 +354,13 @@ def cmd_tailor(args):
 
 def cmd_hunt(args):
     """Directly queries official public ATS APIs for verified live openings and pairs with resumes."""
+    from .providers.registry import ATSProviderRegistry
+    provider_arg = (getattr(args, "provider", "all") or "all").strip().lower()
+    valid_providers = {"all"} | set(ATSProviderRegistry.all_names(discover=True))
+    if provider_arg not in valid_providers:
+        print(f"✗ Unknown provider '{args.provider}'. Available: {', '.join(sorted(valid_providers))}", file=sys.stderr)
+        sys.exit(1)
+
     profile_path = getattr(args, "profile", None)
     if profile_path and Path(profile_path).exists():
         prefs = HunterPreferences.load_file(profile_path)
@@ -360,6 +386,7 @@ def cmd_hunt(args):
     exclude_titles = [t.strip() for t in getattr(args, "exclude_titles", "").split(",") if t.strip()]
     exclude_keywords = [k.strip() for k in getattr(args, "exclude_keywords", "").split(",") if k.strip()]
     require_keywords = [k.strip() for k in getattr(args, "require_keywords", "").split(",") if k.strip()]
+    exclude_locations = [l.strip() for l in getattr(args, "exclude_location", "").split(",") if l.strip()]
 
     # If user wants to save profile preferences
     save_target = getattr(args, "save_profile", None)
@@ -374,6 +401,8 @@ def cmd_hunt(args):
             exclude_titles=exclude_titles or prefs.exclude_titles,
             exclude_keywords=exclude_keywords or prefs.exclude_keywords,
             require_keywords=require_keywords or prefs.require_keywords,
+            exclude_locations=exclude_locations or prefs.exclude_locations,
+            remote_only=(True if getattr(args, "remote_only", False) else prefs.remote_only),
             base_resume_path=args.base_resume or prefs.base_resume_path,
             output_dir=args.output_dir or prefs.output_dir,
             custom_boards=custom_boards or prefs.custom_boards
@@ -391,6 +420,10 @@ def cmd_hunt(args):
         target_info.append(f"Role: '{args.role}'")
     if args.location:
         target_info.append(f"Location: '{args.location}'")
+    if exclude_locations:
+        target_info.append(f"Excluded: '{', '.join(exclude_locations)}'")
+    if getattr(args, "remote_only", False):
+        target_info.append("Remote only")
     if getattr(args, "seniority", "all") != "all":
         target_info.append(f"Seniority: {args.seniority}")
     if args.grad_year:
@@ -421,6 +454,8 @@ def cmd_hunt(args):
         exclude_titles=exclude_titles,
         exclude_keywords=exclude_keywords,
         require_keywords=require_keywords,
+        exclude_locations=exclude_locations,
+        remote_only=True if getattr(args, "remote_only", False) else None,
         custom_boards=custom_boards,
         workday_host=getattr(args, "workday_host", None),
         workday_site=getattr(args, "workday_site", None)
@@ -712,7 +747,7 @@ def cmd_init(args):
             email=email,
             phone="+1 (555) 019-2834",
             url="https://github.com/example",
-            summary=f"Passionate {role} specializing in distributed systems, high-performance computing, and cloud architectures.",
+            summary=f"{role} specializing in distributed systems, high-performance computing, and cloud architectures.",
             location=Location(city=city, region=region, country_code="US"),
             profiles=[
                 Profile(network="GitHub", username="example", url="https://github.com/example"),
@@ -740,7 +775,7 @@ def cmd_init(args):
                 highlights=[
                     "Architected high-throughput async data ingestion pipeline processing 10M+ events/day with 99.99% availability.",
                     "Reduced p99 API latency by 42% through connection pooling and Redis caching optimizations.",
-                    "Spearheaded automated CI/CD deployment workflows, reducing release rollback rates by 35%."
+                    "Automated CI/CD deployment workflows, reducing release rollback rates by 35%."
                 ]
             )
         ],
@@ -814,7 +849,7 @@ def main():
     # init
     p_init = subparsers.add_parser("init", help="Initialize workspace with starter resume and job hunt preferences profile")
     p_init.add_argument("-o", "--output", help="Output path for starter resume (default: resume.tex or resume.json)")
-    p_init.add_argument("-t", "--template", default="cern", choices=["cern", "harvard", "jakes", "minimalist", "quant", "awesome", "academic"], help="Starter template style (default: cern)")
+    p_init.add_argument("-t", "--template", default="cern", choices=_template_names(), help="Starter template style (default: cern)")
     p_init.add_argument("-f", "--format", choices=["tex", "json"], default="tex", help="Starter resume format: tex or json (default: tex)")
     p_init.add_argument("-p", "--profile", help="Path to save hunt preferences profile (default: user config dir)")
     p_init.add_argument("--local", action="store_true", help="Save preferences profile locally in current directory (./preferences.json)")
@@ -840,7 +875,7 @@ def main():
     p_compile.add_argument("-t", "--template", default="cern", help="Template style: cern, harvard, jakes, minimalist, quant, awesome, academic (default: cern)")
     p_compile.add_argument("-f", "--format", choices=["pdf", "png", "webp", "jpg", "jpeg"], default="pdf", help="Output file format (default: pdf)")
     p_compile.add_argument("--dpi", type=int, default=300, help="DPI resolution for image screenshot rendering (default: 300)")
-    p_compile.add_argument("--all-templates", action="store_true", help="Compile across all 7 canonical templates into destination folder")
+    p_compile.add_argument("--all-templates", action="store_true", help="Compile across every registered template into destination folder")
     p_compile.add_argument("--method", choices=["auto", "chrome", "tectonic"], default="auto", help="Compiler engine")
     p_compile.add_argument("--font-size", type=float, default=None, help="Base font size in pt (default: template default)")
     p_compile.add_argument("--line-height", type=float, default=None, help="Line height multiplier (default: template default)")
@@ -947,10 +982,12 @@ def main():
 
     # hunt
     p_hunt = subparsers.add_parser("hunt", help="Query official ATS APIs (Greenhouse, Lever, SmartRecruiters, Amazon, Ashby, Workday, Aikyam, HN/YC, RSS) for live jobs")
-    p_hunt.add_argument("-p", "--provider", choices=["all", "greenhouse", "lever", "smartrecruiters", "amazon", "ashby", "workday", "aikyam", "hn", "yc", "rss"], default="all", help="ATS/source provider (default: all)")
+    p_hunt.add_argument("-p", "--provider", default="all", help="ATS/source provider (default: all; built-in: all, greenhouse, lever, smartrecruiters, ashby, workday, amazon, aikyam, hackernews, rss, plus installed plugins)")
     p_hunt.add_argument("-c", "--company", default="", help="Target company, board, or community identifier (e.g. 'canonical', 'linear', 'ramp', 'cern', 'amazon', 'aikyam', 'yc')")
     p_hunt.add_argument("-r", "--role", default="", help="Role/title keyword filter (e.g. 'software engineer', 'intern', 'backend')")
     p_hunt.add_argument("-l", "--location", default="", help="Target location / country filter (e.g. 'Remote', 'US', 'Germany', 'India')")
+    p_hunt.add_argument("--exclude-location", default="", help="Comma-separated countries/regions to reject (e.g. 'United States,USA')")
+    p_hunt.add_argument("--remote-only", action="store_true", help="Only keep postings explicitly marked remote/worldwide")
     p_hunt.add_argument("-s", "--seniority", choices=["all", "intern", "entry", "mid", "senior", "staff", "lead", "manager"], default="all", help="Target seniority level (default: all)")
     p_hunt.add_argument("-g", "--grad-year", type=int, default=None, help="Target graduation cohort year filter (e.g. 2026, 2027)")
     p_hunt.add_argument("--min-exp", type=int, default=None, help="Minimum years of experience required in JD (e.g. 5)")

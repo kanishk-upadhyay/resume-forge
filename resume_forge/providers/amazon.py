@@ -21,14 +21,16 @@ class AmazonProvider(BaseATSProvider):
         if role:
             params.append(f"base_query={urllib.request.quote(role)}")
 
-        # Location parameter if provided
+        # Location parameter if provided: query every recognized country so a
+        # multi-country profile is not silently reduced to the first country.
         if location and location.lower() not in ("all", "*", "remote"):
+            seen_countries = set()
             for loc_part in location.split(","):
                 clean = loc_part.strip().lower()
                 iso = ISO_COUNTRY_MAP.get(clean)
-                if iso:
+                if iso and iso not in seen_countries:
                     params.append(f"country={iso}")
-                    break
+                    seen_countries.add(iso)
 
         url = f"{base_url}?{'&'.join(params)}"
         req = urllib.request.Request(url, headers=DEFAULT_HEADERS)

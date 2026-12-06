@@ -1,5 +1,6 @@
 """Central registry and dynamic plugin discovery for ATS providers."""
 
+import logging
 import sys
 import importlib.util
 from typing import Dict, List, Optional, Type
@@ -40,6 +41,23 @@ class ATSProviderRegistry:
         """Returns all registered canonical provider names."""
         cls._ensure_plugins_discovered()
         return list(cls._providers.keys())
+
+    @classmethod
+    def list_aliases(cls) -> List[str]:
+        """Returns all registered provider aliases."""
+        cls._ensure_plugins_discovered()
+        return list(cls._aliases.keys())
+
+    @classmethod
+    def all_names(cls, discover: bool = True) -> List[str]:
+        """Returns canonical provider names plus aliases, sorted for CLI choices.
+
+        Pass ``discover=False`` to avoid importing user plugin files just to
+        build an argparse parser.
+        """
+        if discover:
+            cls._ensure_plugins_discovered()
+        return sorted(set(cls._providers) | set(cls._aliases))
 
     @classmethod
     def is_registered(cls, name: str) -> bool:
@@ -85,8 +103,10 @@ class ATSProviderRegistry:
                             else:
                                 prov_name = attr_name_val.lower()
                             cls.register(prov_name, attr)
-            except Exception:
-                pass
+            except Exception as exc:
+                logging.getLogger(__name__).warning(
+                    "Failed to load provider plugin %s: %s", p, exc
+                )
 
     @classmethod
     def _discover_entry_point_plugins(cls) -> None:
@@ -106,7 +126,11 @@ class ATSProviderRegistry:
                             issubclass(prov_cls, BaseATSProvider) and
                             prov_cls is not BaseATSProvider):
                         cls.register(ep.name.lower(), prov_cls)
-                except Exception:
-                    pass
-        except Exception:
-            pass
+                except Exception as exc:
+                    logging.getLogger(__name__).warning(
+                        "Failed to load provider entry point %s: %s", ep.name, exc
+                    )
+        except Exception as exc:
+            logging.getLogger(__name__).warning(
+                "Provider entry-point discovery failed: %s", exc
+            )

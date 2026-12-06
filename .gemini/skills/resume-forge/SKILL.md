@@ -41,11 +41,11 @@ resume-forge compile resume.tex -t harvard -o harvard_resume.pdf
 # Render high-DPI image screenshot (300 DPI) for LinkedIn / web portfolios:
 resume-forge compile resume.tex -f png --dpi 300 -o resume.png
 
-# Batch-compile all 7 templates simultaneously:
+# Batch-compile every registered template simultaneously:
 resume-forge compile resume.tex --all-templates -o dist/
 ```
 * Uses in-house headless Chrome or Tectonic.
-* Guarantees single-page fit across all 7 archetypes with genuine typography.
+* Guarantees single-page fit across every registered archetype with genuine typography.
 * Automatic progressive compression (`auto_fit` enabled by default: compresses margins, font size, and line height to strictly lock to 1 page if content overflows).
 * Supports custom margins and font sizes (`--font-size 9.5 --margin 0.35`).
 
@@ -118,6 +118,12 @@ python3 -m resume_forge.cli hunt \
 
 # Output structured JSON:
 python3 -m resume_forge.cli hunt --provider greenhouse --json
+
+# Geographic allow/deny filtering (also available via preferences.json)
+python3 -m resume_forge.cli hunt \
+  --location "India,Remote,Worldwide" \
+  --exclude-location "United States,USA" \
+  --remote-only
 ```
 
 ---

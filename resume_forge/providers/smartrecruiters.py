@@ -35,8 +35,9 @@ class SmartRecruitersProvider(BaseATSProvider):
         if role and not is_cern:
             params.append(f"q={urllib.request.quote(role)}")
 
-        # When querying SmartRecruiters for multi-location or global roles, NEVER pass server-side country=in for CERN
-        # (or it queries CERN for positions physically hosted in India, returning 0). Only pass country= for non-CERN single-country requests.
+        # SmartRecruiters treats repeated country= params as AND, not OR, so only
+        # send a server-side filter for a single-country request and let local
+        # filtering handle multi-country profiles.
         if not is_cern and location and location.lower() not in ("all", "*", "remote", "worldwide") and "," not in location:
             iso2 = ISO_2_MAP.get(location.strip().lower())
             if iso2:

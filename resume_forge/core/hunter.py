@@ -6,10 +6,14 @@ Directly queries official public JSON APIs of major Applicant Tracking Systems
 All filters, platforms, and locations are configured dynamically via CLI flags.
 """
 
+import html
 import json
 import re
+import threading
+import time
 import urllib.request
 import urllib.error
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import List, Dict, Any, Optional, Union, Callable, Type
@@ -19,6 +23,56 @@ from .parser import LatexResumeParser
 from .compiler import ResumeCompiler
 from .ats import ATSAnalyzer
 from .exporter import ResumeExporter
+
+
+class _HostRateLimiter:
+    """Thread-safe per-key rate limiter for concurrent ATS polling."""
+
+    def __init__(self, min_interval_sec: float = 0.15):
+        self._min_interval = min_interval_sec
+        self._lock = threading.Lock()
+        self._last_call: Dict[str, float] = {}
+
+    def wait(self, key: str) -> None:
+        if self._min_interval <= 0:
+            return
+        with self._lock:
+            now = time.monotonic()
+            prev = self._last_call.get(key, 0.0)
+            target = max(now, prev + self._min_interval)
+            self._last_call[key] = target
+            wait_for = target - now
+        if wait_for > 0:
+            time.sleep(wait_for)
+
+
+def normalize_job_key(company: str, title: str, location: str = "") -> str:
+    """Build a canonical deduplication key across direct ATS boards and aggregator mirrors."""
+    def _norm(val: str) -> str:
+        s = re.sub(r"[^a-z0-9]+", " ", (val or "").lower()).strip()
+        return re.sub(r"\s+", " ", s)
+
+    comp = _norm(company)
+    role = _norm(title)
+    loc = _norm(location.split(",")[0] if location else "")
+    return f"{comp}|{role}|{loc}"
+
+
+_DIRECT_ATS_PRIORITY = {
+    "greenhouse": 3,
+    "lever": 3,
+    "ashby": 3,
+    "smartrecruiters": 3,
+    "workday": 3,
+    "amazon": 3,
+    "oracle": 3,
+    "pinpoint": 3,
+    "aikyam": 2,
+    "hn": 1,
+    "rss": 1,
+    "sarthzk": 1,
+    "simplify": 1,
+}
 
 
 @dataclass
@@ -63,6 +117,7 @@ class HunterPreferences:
     """
     roles: List[str] = field(default_factory=list)
     locations: List[str] = field(default_factory=list)
+    exclude_locations: List[str] = field(default_factory=list)
     seniority: str = "all"  # 'all', 'intern', 'entry', 'mid', 'senior', 'staff', 'lead', 'manager'
     min_experience_years: Optional[int] = None
     max_experience_years: Optional[int] = None
@@ -79,6 +134,7 @@ class HunterPreferences:
         return {
             "roles": self.roles,
             "locations": self.locations,
+            "exclude_locations": self.exclude_locations,
             "seniority": self.seniority,
             "min_experience_years": self.min_experience_years,
             "max_experience_years": self.max_experience_years,
@@ -104,9 +160,13 @@ class HunterPreferences:
     def from_dict(cls, data: Dict[str, Any]) -> "HunterPreferences":
         roles = data.get("roles") or ([] if not data.get("role") else [str(data.get("role"))])
         locations = data.get("locations") or ([] if not data.get("location") else [str(data.get("location"))])
+        exclude_locations = data.get("exclude_locations") or (
+            [] if not data.get("exclude_location") else [str(data.get("exclude_location"))]
+        )
         return cls(
             roles=roles,
             locations=locations,
+            exclude_locations=exclude_locations,
             seniority=data.get("seniority", "all"),
             min_experience_years=data.get("min_experience_years"),
             max_experience_years=data.get("max_experience_years"),
@@ -192,45 +252,153 @@ REMOTE_TERMS = {"remote", "home based", "worldwide", "anywhere", "virtual", "tel
 
 
 def _clean_html(raw_html: str) -> str:
-    """Strips HTML tags to extract plain text for JD keyword matching."""
+    """Strips HTML tags and decodes HTML entities to extract plain text for JD keyword matching."""
     if not raw_html:
         return ""
-    clean = re.sub(r'<[^>]+>', ' ', raw_html)
+    clean = html.unescape(raw_html)
+    clean = re.sub(r'<[^>]+>', ' ', clean)
+    clean = html.unescape(clean)
     clean = re.sub(r'\s+', ' ', clean)
     return clean.strip()
 
 
+_COLLISION_ISO2 = {"in", "it", "no", "is", "me", "to", "at", "by", "or", "so", "de"}
+# "IN" (India) and "DE" (Germany) are omitted so US state matching cannot
+# accidentally drop Indian/German postings written as "City, IN" / "City, DE".
+_US_STATE_CODES = frozenset(
+    "AL AK AZ AR CA CO CT FL GA HI IA ID IL KS KY LA MA MD ME MI MN MO MS MT "
+    "NC ND NE NH NJ NM NV NY OH OK OR PA RI SC SD TN TX UT VA VT WA WI WV WY".split()
+)
+_CA_PROVINCE_RE = re.compile(
+    r'(?:,\s*|\b)(?:AB|BC|MB|NB|NL|NS|NT|NU|ON|PE|QC|SK|YT)\b'
+)
+# Aggregator feeds often provide only a city ("SF", "NYC") instead of a country.
+_US_CITY_NAMES = frozenset({
+    "new york", "new york city", "nyc", "san francisco", "sf", "bay area",
+    "seattle", "austin", "boston", "chicago", "los angeles", "san jose",
+    "palo alto", "mountain view", "menlo park", "sunnyvale", "cupertino",
+    "redwood city", "oakland", "berkeley", "denver", "boulder", "atlanta",
+    "miami", "dallas", "houston", "phoenix", "portland", "san diego",
+    "washington", "washington dc", "arlington", "reston", "mclean", "bellevue",
+    "redmond", "kirkland", "pittsburgh", "philadelphia", "raleigh", "durham",
+    "charlotte", "minneapolis", "detroit", "ann arbor", "columbus", "nashville",
+    "salt lake city", "provo", "irvine", "santa clara", "santa monica",
+    "culver city", "pasadena", "san mateo", "foster city", "burlingame",
+    "pleasanton", "livermore", "sacramento", "st. louis", "st louis",
+    "kansas city", "cleveland", "cincinnati", "indianapolis", "milwaukee",
+    "madison", "richardson", "plano", "frisco", "tampa", "orlando", "jacksonville",
+})
+_US_STATE_NAMES = frozenset({
+    "alabama", "alaska", "arizona", "arkansas", "california", "colorado",
+    "connecticut", "delaware", "florida", "georgia", "hawaii", "idaho",
+    "illinois", "indiana", "iowa", "kansas", "kentucky", "louisiana", "maine",
+    "maryland", "massachusetts", "michigan", "minnesota", "mississippi",
+    "missouri", "montana", "nebraska", "nevada", "new hampshire", "new jersey",
+    "new mexico", "new york", "north carolina", "north dakota", "ohio",
+    "oklahoma", "oregon", "pennsylvania", "rhode island", "south carolina",
+    "south dakota", "tennessee", "texas", "utah", "vermont", "virginia",
+    "washington", "west virginia", "wisconsin", "wyoming",
+})
+_REMOTE_WORDS = ("remote", "worldwide", "anywhere", "distributed", "virtual", "telecommute", "wfh", "home based", "global")
+_ANYWHERE_TOKENS = {"worldwide", "global", "anywhere", "all", "*"}
+_LOCATION_ALIASES = {
+    "ca": ("canada",), "can": ("canada",), "canada": ("canada",),
+    "us": ("united states", "usa", "u.s.", "u.s.a."),
+    "usa": ("united states", "usa", "u.s.", "u.s.a."),
+    "united states": ("united states", "usa", "u.s.", "u.s.a."),
+    "uk": ("united kingdom", "great britain", "england", "scotland", "wales"),
+    "gb": ("united kingdom", "great britain", "england", "scotland", "wales"),
+    "gbr": ("united kingdom", "great britain", "england", "scotland", "wales"),
+    "united kingdom": ("united kingdom", "great britain", "england", "scotland", "wales"),
+    "in": ("india",), "ind": ("india",), "india": ("india",),
+    "de": ("germany", "deutschland"), "deu": ("germany", "deutschland"), "germany": ("germany", "deutschland"),
+    "ch": ("switzerland", "schweiz", "suisse"), "che": ("switzerland", "schweiz", "suisse"),
+    "jp": ("japan",), "jpn": ("japan",), "japan": ("japan",),
+    "ie": ("ireland",), "irl": ("ireland",), "ireland": ("ireland",),
+    "fr": ("france",), "fra": ("france",), "france": ("france",),
+    "sg": ("singapore",), "sgp": ("singapore",), "singapore": ("singapore",),
+    "au": ("australia",), "aus": ("australia",), "australia": ("australia",),
+    "nl": ("netherlands", "holland"), "nld": ("netherlands", "holland"),
+    "es": ("spain",), "esp": ("spain",), "spain": ("spain",),
+    "se": ("sweden",), "swe": ("sweden",), "sweden": ("sweden",),
+    "it": ("italy",), "ita": ("italy",), "italy": ("italy",),
+    "pl": ("poland",), "pol": ("poland",), "poland": ("poland",),
+    "br": ("brazil",), "bra": ("brazil",), "brazil": ("brazil",),
+}
+
+
+# NOTE: mirrors providers/base.match_location. That module keeps its own ISO
+# maps so plugins do not import the heavyweight core package; keep both copies
+# in sync until they are unified in a dedicated refactor.
 def _match_location(job_location_str: str, target_location: str) -> bool:
-    """Matches target location flags against job location strings in a generic, global manner."""
-    if not target_location or target_location.lower() in ("all", "*"):
+    """Matches target location flags against job location strings in a generic, global manner.
+
+    Handles country names, ISO-2/ISO-3 codes, remote/worldwide tokens, Canadian
+    provinces, and US state abbreviations without treating ``CA`` (California)
+    as Canada.
+    """
+    if not target_location or target_location.lower() in _ANYWHERE_TOKENS:
         return True
-    job_loc_lower = job_location_str.lower()
+    job_loc_lower = (job_location_str or "").lower()
+    job_loc_raw = job_location_str or ""
     target_tokens = [tok.strip().lower() for tok in target_location.split(",") if tok.strip()]
 
-    # Skip common 2-letter codes that collide with English prepositions/pronouns if checked loosely
-    COLLISION_ISO2 = {"in", "it", "no", "is", "me", "to", "at", "by", "or", "so"}
-
     for token in target_tokens:
-        if token in REMOTE_TERMS and any(r in job_loc_lower for r in REMOTE_TERMS):
+        if token in _ANYWHERE_TOKENS:
             return True
-        # Exact word match for token to prevent matching substrings like 'india' in 'industrial'
-        if re.search(r'\b' + re.escape(token) + r'\b', job_loc_lower):
+        if token in REMOTE_TERMS:
+            if any(re.search(r'\b' + re.escape(word) + r'\b', job_loc_lower) for word in _REMOTE_WORDS):
+                return True
+            continue
+
+        # Canada: match the country name or a province code, never bare "CA".
+        if token in ("ca", "can", "canada"):
+            if re.search(r'\bcanada\b', job_loc_lower) or _CA_PROVINCE_RE.search(job_loc_raw):
+                return True
+            continue
+
+        # Literal / alias / country-name match (prevents "india" matching "industrial").
+        candidates = (token,) + _LOCATION_ALIASES.get(token, ())
+        if any(re.search(r'\b' + re.escape(c) + r'\b', job_loc_lower) for c in candidates):
             return True
+
         iso_code = ISO_COUNTRY_MAP.get(token)
         if iso_code and re.search(r'\b' + re.escape(iso_code.lower()) + r'\b', job_loc_lower):
             return True
+
+        # US state abbreviations, but only after a comma and never when a
+        # Canadian province is present (e.g. "Toronto, ON, CA").
+        if token in ("us", "usa", "united states", "u.s.", "u.s.a."):
+            if not _CA_PROVINCE_RE.search(job_loc_raw):
+                state_alt = "|".join(sorted(_US_STATE_CODES))
+                if re.search(r',\s*(?:' + state_alt + r')\b', job_loc_raw):
+                    return True
+                if any(re.search(r'\b' + re.escape(city) + r'\b', job_loc_lower) for city in _US_CITY_NAMES):
+                    return True
+                if any(re.search(r'\b' + re.escape(name) + r'\b', job_loc_lower) for name in _US_STATE_NAMES):
+                    return True
+
         iso2 = ISO_2_MAP.get(token)
-        if iso2 and iso2 not in COLLISION_ISO2 and re.search(r'\b' + re.escape(iso2) + r'\b', job_loc_lower):
+        if iso2 and iso2 not in _COLLISION_ISO2 and re.search(r'\b' + re.escape(iso2) + r'\b', job_loc_lower):
             return True
-        # If iso2 is in COLLISION_ISO2 (e.g. 'in' for India), match only in structured country format:
-        # e.g., ', in', '/in', '(in)', 'in,', or uppercase IN in raw string
-        if iso2 and iso2 in COLLISION_ISO2:
-            if re.search(r'(?:,\s*|/\s*|\(\s*)' + re.escape(iso2) + r'(?:\s*,|\s*\)|\s*$)', job_loc_lower):
-                return True
-            if re.search(r'\b' + re.escape(iso2.upper()) + r'\b', job_location_str):
-                return True
+        # Collision codes (IN/DE/IT/...) only match in structured country format.
+        if iso2 and iso2 in _COLLISION_ISO2:
+            if iso2 == "de":
+                if re.search(r'\bDE-[A-Za-z]', job_loc_raw):
+                    return True
+            else:
+                if re.search(r'(?:,\s*|/\s*|\(\s*)' + re.escape(iso2) + r'(?:\s*,|\s*\)|\s*$)', job_loc_lower):
+                    return True
+                if re.search(r'\b' + re.escape(iso2.upper()) + r'\b', job_loc_raw):
+                    return True
     return False
-    return False
+
+
+def _is_remote_location(location: str, description: str = "") -> bool:
+    """Returns True when a posting is explicitly remote/distributed."""
+    text = f"{location or ''} {description or ''}".lower()
+    return any(re.search(r'\b' + re.escape(word) + r'\b', text) for word in _REMOTE_WORDS)
+
 
 
 def _match_seniority(title: str, target_seniority: str = "all", role_query: str = "") -> bool:
@@ -281,23 +449,34 @@ def _match_seniority(title: str, target_seniority: str = "all", role_query: str 
     return True
 
 
+_EARLY_CAREER_RE = re.compile(
+    r'\b(?:intern|interns|internship|internships|student|students|summer\s+student|co-op|coop|trainee|trainees)\b'
+)
+_EARLY_CAREER_BASE_TERMS = ("intern", "internship", "student", "summer student", "co-op", "coop", "trainee")
+
+
 def _match_single_role_phrase(title_lower: str, phrase: str, early_career_synonyms) -> bool:
     phrase_clean = phrase.strip().lower()
     if not phrase_clean:
         return True
 
-    if phrase_clean in ("intern", "internship", "student", "summer student", "co-op", "trainee"):
-        if any(term in title_lower for term in early_career_synonyms):
-            return True
+    has_early_match = bool(_EARLY_CAREER_RE.search(title_lower))
+    if not has_early_match and any(s not in _EARLY_CAREER_BASE_TERMS for s in early_career_synonyms):
+        extra = [s for s in early_career_synonyms if s not in _EARLY_CAREER_BASE_TERMS]
+        has_early_match = any(re.search(r'\b' + re.escape(term) + r'\b', title_lower) for term in extra)
+
+    if phrase_clean in _EARLY_CAREER_BASE_TERMS:
+        return has_early_match
 
     tokens = [tok.strip() for tok in phrase_clean.split() if tok.strip()]
     for tok in tokens:
-        if tok in ("intern", "internship", "student", "trainee", "co-op", "coop", "fellow"):
-            if not any(syn in title_lower for syn in early_career_synonyms):
+        if tok in _EARLY_CAREER_BASE_TERMS:
+            if not has_early_match:
                 return False
         else:
-            if len(tok) <= 2:
-                if not re.search(r'\b' + re.escape(tok) + r'\b', title_lower):
+            if len(tok) <= 2 or tok in ("fellow", "fellowship"):
+                pattern = r'\b' + re.escape(tok) + (r's?\b' if tok == "fellow" else r'\b')
+                if not re.search(pattern, title_lower):
                     return False
             else:
                 if tok not in title_lower:
@@ -326,8 +505,11 @@ def _match_role(title: str,
     if not role_query:
         return True
 
-    # Early career synonyms mapping (e.g. CERN Summer Student Programme, student, co-op, trainee)
-    early_career_synonyms = ("intern", "internship", "student", "summer student", "co-op", "coop", "trainee", "fellow")
+    # Early career synonyms mapping (e.g. CERN Summer Student Programme, student, co-op, trainee).
+    # Do NOT implicitly map "fellow" to "intern" unless explicitly requested in role_query.
+    early_career_synonyms = _EARLY_CAREER_BASE_TERMS
+    if re.search(r'\bfellow\b', role_query.lower()):
+        early_career_synonyms = early_career_synonyms + ("fellow",)
 
     # Support comma-separated role alternatives (OR matching)
     sub_queries = [sq.strip() for sq in role_query.split(",") if sq.strip()]
@@ -416,14 +598,17 @@ class AmazonProvider(BaseATSProvider):
         if role:
             params.append(f"base_query={urllib.request.quote(role)}")
 
-        # Location parameter if provided
+        # Location parameter if provided: query every recognized country so a
+        # multi-country profile (e.g. India + Switzerland + Japan) is not
+        # silently reduced to the first country in the list.
         if location and location.lower() not in ("all", "*", "remote"):
+            seen_countries = set()
             for loc_part in location.split(","):
                 clean = loc_part.strip().lower()
                 iso = ISO_COUNTRY_MAP.get(clean)
-                if iso:
+                if iso and iso not in seen_countries:
                     params.append(f"country={iso}")
-                    break
+                    seen_countries.add(iso)
 
         url = f"{base_url}?{'&'.join(params)}"
         req = urllib.request.Request(url, headers=DEFAULT_HEADERS)
@@ -491,7 +676,9 @@ class SmartRecruitersProvider(BaseATSProvider):
         params = ["limit=100"]
         if role and not is_cern:
             params.append(f"q={urllib.request.quote(role)}")
-        # Only pass server-side country filter if a single exact country was requested and not CERN
+        # SmartRecruiters treats repeated country= params as AND, not OR, so only
+        # send a server-side filter for a single-country request and let local
+        # filtering handle multi-country profiles.
         if not is_cern and location and location.lower() not in ("all", "*", "remote", "worldwide") and "," not in location:
             iso2 = ISO_2_MAP.get(location.strip().lower())
             if iso2:
@@ -710,6 +897,14 @@ class WorkdayProvider(BaseATSProvider):
         "adobe": {"host": "adobe.wd5.myworkdayjobs.com", "site": "external_experienced", "name": "Adobe"},
         "salesforce": {"host": "salesforce.wd1.myworkdayjobs.com", "site": "External_Career_Site", "name": "Salesforce"},
         "target": {"host": "target.wd5.myworkdayjobs.com", "site": "targetcareers", "name": "Target"},
+        "postman": {"host": "postman.wd108.myworkdayjobs.com", "site": "careers", "name": "Postman"},
+        "browserstack": {"host": "browserstack.wd3.myworkdayjobs.com", "site": "External", "name": "BrowserStack"},
+        "cisco": {"host": "cisco.wd5.myworkdayjobs.com", "site": "Cisco_Careers", "name": "Cisco"},
+        "intel": {"host": "intel.wd1.myworkdayjobs.com", "site": "External", "name": "Intel"},
+        "sprinklr": {"host": "sprinklr.wd1.myworkdayjobs.com", "site": "careers", "name": "Sprinklr"},
+        "cohesity": {"host": "cohesity.wd5.myworkdayjobs.com", "site": "Cohesity_Careers", "name": "Cohesity"},
+        "marvell": {"host": "marvell.wd1.myworkdayjobs.com", "site": "MarvellCareers", "name": "Marvell"},
+        "cadence": {"host": "cadence.wd1.myworkdayjobs.com", "site": "External_Careers", "name": "Cadence"},
     }
 
     def __init__(self,
@@ -723,31 +918,71 @@ class WorkdayProvider(BaseATSProvider):
         self.site = site or preset.get("site") or "Jobs"
         self.company_name = company_name or preset.get("name") or self.company_id.replace("_", " ").title()
 
-    def fetch_jobs(self, role: str = "", location: str = "", limit: int = 10) -> List[JobPosting]:
-        postings = []
-        url = f"https://{self.host}/wday/cxs/{self.company_id}/{self.site}/jobs"
-        search_terms = []
-        if role:
-            search_terms.append(role)
-        if location and location.lower() not in ("all", "*", "remote"):
-            search_terms.append(location)
-        search_query = " ".join(search_terms)
+    @staticmethod
+    def _build_search_queries(role: str, location: str) -> List[str]:
+        if not role:
+            return [""]
+        if "," not in role:
+            return [role.strip()]
 
-        payload = json.dumps({
-            "appliedFacets": {},
-            "limit": min(50, limit * 4),
-            "offset": 0,
-            "searchText": search_query
-        }).encode("utf-8")
+        role_tokens = [t.strip().lower() for t in role.split(",") if t.strip()]
+        has_intern = any(t in ("intern", "internship") for t in role_tokens)
+        has_student = any(t in ("student", "summer student") for t in role_tokens)
+        loc_lower = (location or "").lower()
+
+        queries: List[str] = []
+        if "india" in loc_lower:
+            if has_intern:
+                queries.append("intern india")
+            if has_student:
+                queries.append("student india")
+        if has_intern:
+            queries.append("intern")
+        elif has_student:
+            queries.append("student")
+        elif role_tokens:
+            queries.append(role_tokens[0])
+        return queries or [""]
+
+    def fetch_jobs(self, role: str = "", location: str = "", limit: int = 10) -> List[JobPosting]:
+        postings: List[JobPosting] = []
+        seen_keys = set()
+        tenant = self.host.split(".")[0] if ".myworkdayjobs.com" in self.host else self.company_id
+        url = f"https://{self.host}/wday/cxs/{tenant}/{self.site}/jobs"
 
         headers = dict(DEFAULT_HEADERS)
         headers["Content-Type"] = "application/json"
 
-        req = urllib.request.Request(url, data=payload, headers=headers)
-        try:
-            with urllib.request.urlopen(req, timeout=10) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
-                for item in data.get("jobPostings", []):
+        page_size = 20  # Workday CXS enforces limit <= 20 and returns HTTP 400 for larger page sizes
+        max_pages = 3
+        search_queries = self._build_search_queries(role, location)
+
+        for search_query in search_queries:
+            if len(postings) >= limit:
+                break
+            for page in range(max_pages):
+                if len(postings) >= limit:
+                    break
+                offset = page * page_size
+                payload = json.dumps({
+                    "appliedFacets": {},
+                    "limit": page_size,
+                    "offset": offset,
+                    "searchText": search_query,
+                }).encode("utf-8")
+
+                req = urllib.request.Request(url, data=payload, headers=headers)
+                try:
+                    with urllib.request.urlopen(req, timeout=10) as resp:
+                        data = json.loads(resp.read().decode("utf-8"))
+                except Exception:
+                    break
+
+                items = data.get("jobPostings", [])
+                if not items:
+                    break
+
+                for item in items:
                     title = item.get("title", "")
                     external_path = item.get("externalPath", "")
                     loc_desc = item.get("locationsText", "")
@@ -760,11 +995,13 @@ class WorkdayProvider(BaseATSProvider):
                         m = re.search(r'_([A-Z0-9\-]+)$', external_path)
                         job_id = m.group(1) if m else "WD"
 
-                    # Check location filter
+                    dedup_key = (str(job_id), external_path)
+                    if dedup_key in seen_keys:
+                        continue
+                    seen_keys.add(dedup_key)
+
                     if not _match_location(loc_full, location):
                         continue
-
-                    # Check role match
                     if not _match_role(title, role):
                         continue
 
@@ -779,12 +1016,13 @@ class WorkdayProvider(BaseATSProvider):
                         location=loc_full,
                         url=direct_url,
                         apply_url=apply_url,
-                        description=f"{title} - {loc_full}"
+                        description=f"{title} - {loc_full}",
                     ))
                     if len(postings) >= limit:
                         break
-        except Exception:
-            pass
+
+                if len(items) < page_size:
+                    break
         return postings
 
 
@@ -1029,6 +1267,8 @@ class RSSFeedProvider(BaseATSProvider):
 
 
 from ..providers.registry import ATSProviderRegistry
+from ..providers.sarthzk import SarthzkTrackerProvider
+from ..providers.simplify import SimplifyJobsProvider
 
 
 # Auto-register standard built-in ATS providers
@@ -1040,6 +1280,8 @@ ATSProviderRegistry.register("ashby", AshbyProvider)
 ATSProviderRegistry.register("workday", WorkdayProvider, aliases=["wd"])
 ATSProviderRegistry.register("aikyam", AikyamProvider, aliases=["aikyamjobs"])
 ATSProviderRegistry.register("hn", HNHiringProvider, aliases=["yc", "hnhiring"])
+ATSProviderRegistry.register("sarthzk", SarthzkTrackerProvider, aliases=["sarthzktracker"])
+ATSProviderRegistry.register("simplify", SimplifyJobsProvider, aliases=["simplifyjobs"])
 
 
 class OracleHCMProvider(BaseATSProvider):
@@ -1210,7 +1452,9 @@ class JobHunter:
                  require_keywords: Optional[List[str]] = None,
                  custom_boards: Optional[Dict[str, List[Any]]] = None,
                  workday_host: Optional[str] = None,
-                 workday_site: Optional[str] = None):
+                 workday_site: Optional[str] = None,
+                 exclude_locations: Optional[List[str]] = None,
+                 remote_only: Optional[bool] = None):
 
         # Base preferences from object or empty generic profile
         p = preferences if preferences is not None else HunterPreferences()
@@ -1242,6 +1486,8 @@ class JobHunter:
         self.exclude_titles = list(exclude_titles or p.exclude_titles)
         self.exclude_keywords = list(exclude_keywords or p.exclude_keywords)
         self.require_keywords = list(require_keywords or p.require_keywords)
+        self.exclude_locations = list(exclude_locations or p.exclude_locations)
+        self.remote_only = p.remote_only if remote_only is None else bool(remote_only)
         self.custom_filters: List[Callable[[JobPosting], bool]] = []
 
         # Merge custom boards from preferences and parameters
@@ -1363,6 +1609,12 @@ class JobHunter:
         if p_target in ("all", "aikyam"):
             providers.append(AikyamProvider())
 
+        if p_target in ("all", "sarthzk", "sarthzktracker"):
+            providers.append(SarthzkTrackerProvider())
+
+        if p_target in ("all", "simplify", "simplifyjobs"):
+            providers.append(SimplifyJobsProvider())
+
         if p_target in ("all", "hn", "yc", "hnhiring"):
             providers.append(HNHiringProvider())
 
@@ -1439,10 +1691,12 @@ class JobHunter:
 
         return providers
 
-    def hunt(self) -> List[JobPosting]:
-        """Runs the search across configured providers and pairs with tailored resumes."""
+    def hunt(self, max_workers: int = 8) -> List[JobPosting]:
+        """Runs concurrent search across configured providers, deduplicates, and pairs with tailored resumes."""
         all_postings: List[JobPosting] = []
         providers = self.get_providers()
+        if not providers:
+            return all_postings
 
         # Load base resume if compilation is requested
         base_resume_data: Optional[ResumeData] = None
@@ -1454,76 +1708,115 @@ class JobHunter:
                 base_resume_data = LatexResumeParser(content).parse()
 
         compiler = ResumeCompiler() if self.compile_resumes else None
+        limiter = _HostRateLimiter(min_interval_sec=0.1)
 
-        for provider in providers:
+        def _fetch_one(provider: BaseATSProvider) -> List[JobPosting]:
+            limiter.wait(getattr(provider, "name", provider.__class__.__name__))
             try:
-                results = provider.fetch_jobs(
+                return provider.fetch_jobs(
                     role=self.role,
                     location=self.location,
-                    limit=self.limit
+                    limit=self.limit,
                 )
-                for posting in results:
-                    # 1. Seniority and title exclusions check
-                    if not _match_role(posting.title, self.role, seniority=self.seniority, exclude_titles=self.exclude_titles):
-                        continue
-
-                    # 2. Description keyword exclusions
-                    if self.exclude_keywords and posting.description:
-                        desc_lower = posting.description.lower()
-                        if any(k.lower() in desc_lower for k in self.exclude_keywords if k):
-                            continue
-
-                    # 3. Required keywords check (all required keywords must match in title or description)
-                    if self.require_keywords:
-                        full_content = f"{posting.title} {posting.description or ''}".lower()
-                        if not all(k.lower() in full_content for k in self.require_keywords if k):
-                            continue
-
-                    # 4. Graduation cohort year filter
-                    if self.grad_year and not _match_grad_year(posting.title, posting.description, self.grad_year):
-                        continue
-
-                    # 5. Experience guardrails (min and max years of experience)
-                    if not _match_experience(posting.description, self.min_experience_years, self.max_experience_years):
-                        continue
-
-                    # 6. User-registered custom filter predicates
-                    if self.custom_filters and any(not fn(posting) for fn in self.custom_filters):
-                        continue
-
-                    # 5. ATS scoring and keyword alignment
-                    if base_resume_data and posting.description:
-                        analyzer = ATSAnalyzer(base_resume_data)
-                        report = analyzer.analyze(job_description=posting.description)
-                        posting.match_rate_percent = report.get("match_rate_percent", 85)
-                        posting.matched_keywords = report.get("matched_keywords", [])
-
-                    # 6. Auto-compile paired resume if enabled
-                    if self.compile_resumes and base_resume_data and compiler:
-                        safe_comp = re.sub(r'[^a-zA-Z0-9]', '_', posting.company.lower())
-                        safe_id = re.sub(r'[^a-zA-Z0-9]', '_', str(posting.id))
-                        pdf_filename = f"resume_{safe_comp}_{safe_id}.pdf"
-                        tex_filename = f"resume_{safe_comp}_{safe_id}.tex"
-
-                        pdf_path = self.output_dir / pdf_filename
-                        tex_path = self.output_dir / tex_filename
-
-                        # Write tailored source LaTeX
-                        tex_content = ResumeExporter(base_resume_data).to_latex()
-                        tex_path.write_text(tex_content, encoding="utf-8")
-
-                        # Compile single-page PDF
-                        success = compiler.compile_resume(
-                            data=base_resume_data,
-                            output_pdf_path=str(pdf_path),
-                            auto_fit=True
-                        )
-                        if success:
-                            posting.paired_resume_pdf = str(pdf_path.resolve())
-                            posting.paired_resume_tex = str(tex_path.resolve())
-
-                    all_postings.append(posting)
             except Exception:
+                return []
+
+        raw_postings: List[JobPosting] = []
+        workers = max(1, min(max_workers, len(providers)))
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            futures = [pool.submit(_fetch_one, p) for p in providers]
+            for fut in as_completed(futures):
+                try:
+                    raw_postings.extend(fut.result())
+                except Exception:
+                    continue
+
+        # Filter and deduplicate across direct ATS vs aggregator mirrors
+        deduped: Dict[str, JobPosting] = {}
+        for posting in raw_postings:
+            # 1. Seniority and title exclusions check
+            if not _match_role(posting.title, self.role, seniority=self.seniority, exclude_titles=self.exclude_titles):
                 continue
+
+            # 1b. Geographic allow/deny filters (applied after provider-side search
+            #     so aggregator mirrors and plugins cannot bypass them).
+            if self.exclude_locations and _match_location(
+                posting.location, ", ".join(self.exclude_locations)
+            ):
+                continue
+            if self.location and not _match_location(
+                f"{posting.location or ''} {posting.description or ''}", self.location
+            ):
+                continue
+            if self.remote_only and not _is_remote_location(posting.location, posting.description):
+                continue
+
+            # 2. Description keyword exclusions
+            if self.exclude_keywords and posting.description:
+                desc_lower = posting.description.lower()
+                if any(k.lower() in desc_lower for k in self.exclude_keywords if k):
+                    continue
+
+            # 3. Required keywords check (all required keywords must match in title or description)
+            if self.require_keywords:
+                full_content = f"{posting.title} {posting.description or ''}".lower()
+                if not all(k.lower() in full_content for k in self.require_keywords if k):
+                    continue
+
+            # 4. Graduation cohort year filter
+            if self.grad_year and not _match_grad_year(posting.title, posting.description, self.grad_year):
+                continue
+
+            # 5. Experience guardrails (min and max years of experience)
+            if not _match_experience(posting.description, self.min_experience_years, self.max_experience_years):
+                continue
+
+            # 6. User-registered custom filter predicates
+            if self.custom_filters and any(not fn(posting) for fn in self.custom_filters):
+                continue
+
+            key = normalize_job_key(posting.company, posting.title, posting.location)
+            existing = deduped.get(key)
+            if existing is None:
+                deduped[key] = posting
+            else:
+                new_pri = _DIRECT_ATS_PRIORITY.get((posting.ats_type or "").lower(), 1)
+                old_pri = _DIRECT_ATS_PRIORITY.get((existing.ats_type or "").lower(), 1)
+                if new_pri > old_pri or (new_pri == old_pri and len(posting.description or "") > len(existing.description or "")):
+                    deduped[key] = posting
+
+        for posting in deduped.values():
+            # 7. ATS scoring and keyword alignment
+            if base_resume_data and posting.description:
+                analyzer = ATSAnalyzer(base_resume_data)
+                report = analyzer.analyze(job_description=posting.description)
+                posting.match_rate_percent = report.get("match_rate_percent", 0)
+                posting.matched_keywords = report.get("matched_keywords", [])
+
+            # 8. Auto-compile paired resume if enabled
+            if self.compile_resumes and base_resume_data and compiler:
+                safe_comp = re.sub(r'[^a-zA-Z0-9]', '_', posting.company.lower())
+                safe_id = re.sub(r'[^a-zA-Z0-9]', '_', str(posting.id))
+                pdf_filename = f"resume_{safe_comp}_{safe_id}.pdf"
+                tex_filename = f"resume_{safe_comp}_{safe_id}.tex"
+
+                pdf_path = self.output_dir / pdf_filename
+                tex_path = self.output_dir / tex_filename
+
+                # Write tailored source LaTeX
+                tex_content = ResumeExporter(base_resume_data).to_latex()
+                tex_path.write_text(tex_content, encoding="utf-8")
+
+                # Compile single-page PDF
+                success = compiler.compile_resume(
+                    data=base_resume_data,
+                    output_pdf_path=str(pdf_path),
+                    auto_fit=True
+                )
+                if success:
+                    posting.paired_resume_pdf = str(pdf_path.resolve())
+                    posting.paired_resume_tex = str(tex_path.resolve())
+
+            all_postings.append(posting)
 
         return all_postings

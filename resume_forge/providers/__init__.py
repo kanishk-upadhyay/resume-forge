@@ -30,6 +30,8 @@ from .workday import WorkdayProvider
 from .aikyam import AikyamProvider
 from .hackernews import HNHiringProvider
 from .rss import RSSFeedProvider
+from .sarthzk import SarthzkTrackerProvider
+from .simplify import SimplifyJobsProvider
 
 # Auto-register all standard built-in ATS providers
 ATSProviderRegistry.register("amazon", AmazonProvider)
@@ -41,6 +43,8 @@ ATSProviderRegistry.register("workday", WorkdayProvider, aliases=["wd"])
 ATSProviderRegistry.register("aikyam", AikyamProvider, aliases=["aikyamjobs"])
 ATSProviderRegistry.register("hn", HNHiringProvider, aliases=["yc", "hnhiring"])
 ATSProviderRegistry.register("rss", RSSFeedProvider, aliases=["feed", "atom"])
+ATSProviderRegistry.register("sarthzk", SarthzkTrackerProvider, aliases=["sarthzktracker"])
+ATSProviderRegistry.register("simplify", SimplifyJobsProvider, aliases=["simplifyjobs"])
 
 __all__ = [
     "BaseATSProvider",
@@ -54,6 +58,8 @@ __all__ = [
     "AikyamProvider",
     "HNHiringProvider",
     "RSSFeedProvider",
+    "SarthzkTrackerProvider",
+    "SimplifyJobsProvider",
     "DEFAULT_HEADERS",
     "ISO_COUNTRY_MAP",
     "ISO_2_MAP",
