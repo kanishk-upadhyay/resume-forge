@@ -1,5 +1,6 @@
 """Template Registry: Central registry and dispatcher for ResumeForge templates."""
 
+import logging
 from typing import Dict, List, Optional, Type, Any
 
 from .base import BaseTemplate
@@ -54,7 +55,14 @@ class TemplateRegistry:
             "cv": "academic"
         }
         target = alias_map.get(normalized, normalized)
-        return cls._templates.get(target, cls._templates["cern"])
+        if target not in cls._templates:
+            logging.getLogger(__name__).warning(
+                "Unknown template %r; falling back to 'cern'. Valid templates: %s",
+                name,
+                ", ".join(sorted(cls._templates)),
+            )
+            return cls._templates["cern"]
+        return cls._templates[target]
 
     @classmethod
     def list_templates(cls) -> List[Dict[str, Any]]:

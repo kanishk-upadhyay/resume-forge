@@ -111,6 +111,47 @@ class TestResumeSchema(unittest.TestCase):
         self.assertEqual(len(obj.work), 1)
         self.assertEqual(obj.work[0].name, "Tech Corp")
 
+    def test_json_schema_and_typst_renderer(self):
+        import dataclasses
+        from resume_forge.core.typst_renderer import TypstRenderer, escape_typst_string
+
+        schema = ResumeData.json_schema()
+        self.assertEqual(schema["title"], "ResumeData")
+        self.assertIn("basics", schema["required"])
+        for f in dataclasses.fields(ResumeData):
+            self.assertIn(f.name, schema["properties"])
+
+        # Every nested item dataclass field must match json_schema() properties
+        from resume_forge.core.schema import WorkItem, EducationItem, OpenSourceItem, ProjectItem, SkillItem
+        self.assertEqual(set(schema["properties"]["work"]["items"]["properties"]), {f.name for f in dataclasses.fields(WorkItem)})
+        self.assertEqual(set(schema["properties"]["education"]["items"]["properties"]), {f.name for f in dataclasses.fields(EducationItem)})
+        self.assertEqual(set(schema["properties"]["open_source"]["items"]["properties"]), {f.name for f in dataclasses.fields(OpenSourceItem)})
+        self.assertEqual(set(schema["properties"]["projects"]["items"]["properties"]), {f.name for f in dataclasses.fields(ProjectItem)})
+        self.assertEqual(set(schema["properties"]["skills"]["items"]["properties"]), {f.name for f in dataclasses.fields(SkillItem)})
+
+        obj = ResumeData.from_dict({
+            "basics": {
+                "name": "Alex Morgan",
+                "email": 'alex+test@example.com',
+                "phone": "+1 555-019-2834",
+                "profiles": [
+                    {"network": "Web", "url": 'https://site.com/a#sec?x=1&y=2'},
+                    {"network": "Inject", "url": 'https://evil.test/"); #panic("x'},
+                ],
+            },
+            "work": [{"name": "Acme #1", "position": "SWE Intern", "highlights": ["Cut p99 by 40% ($100k saved)"]}],
+            "open_source": [{"project": "GitLab Core", "role": "Contributor", "highlights": ["Fixed UI tokens"]}],
+            "skills": [{"name": "Languages", "keywords": ["Python", "C++"]}],
+        })
+        typ_src = TypstRenderer(obj).to_typst()
+        self.assertIn("Alex Morgan", typ_src)
+        self.assertIn("Acme \\#1", typ_src)
+        self.assertIn("GitLab Core", typ_src)
+        self.assertIn("\\$100k", typ_src)
+        self.assertIn('#link("https://site.com/a#sec?x=1&y=2")', typ_src)
+        self.assertIn(escape_typst_string('https://evil.test/"); #panic("x'), typ_src)
+        self.assertNotIn('"); #panic("x")', typ_src)
+
 
 if __name__ == "__main__":
     unittest.main()

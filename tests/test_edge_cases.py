@@ -340,7 +340,9 @@ class TestEdgeCases(unittest.TestCase):
         suggestions = result["suggestions"]
         self.assertGreaterEqual(len(suggestions), 1)
         improved = suggestions[0]["improved"]
-        self.assertIn("spearheaded", improved)
+        # "directed" is a STRONG_ACTION_VERB and not an AI_CLICHE_WORD, unlike
+        # "spearheaded", so tailoring cannot lower the ATS score.
+        self.assertIn("directed", improved)
         self.assertNotIn("was responsible for", improved)
 
     def test_deedy_resume_parsing(self):

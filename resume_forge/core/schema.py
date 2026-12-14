@@ -79,6 +79,7 @@ class ProjectItem:
     end_date: str = ""
     url: str = ""
     roles: List[str] = field(default_factory=list)
+    provenance: Dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -93,7 +94,10 @@ class OpenSourceItem:
     project: str = ""
     role: str = ""
     url: str = ""
+    pr_url: str = ""
+    pr_ref: str = ""
     highlights: List[str] = field(default_factory=list)
+    provenance: Dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -240,7 +244,8 @@ class ResumeData:
                     start_date=_str(item.get("start_date") or item.get("startDate", "")),
                     end_date=_str(item.get("end_date") or item.get("endDate", "")),
                     url=_str(item.get("url", "")),
-                    roles=_str_list(item.get("roles", []))
+                    roles=_str_list(item.get("roles", [])),
+                    provenance=dict(item.get("provenance", {})) if isinstance(item.get("provenance", {}), dict) else {}
                 ))
 
         skills = []
@@ -259,7 +264,10 @@ class ResumeData:
                     project=_str(item.get("project", "")),
                     role=_str(item.get("role", "")),
                     url=_str(item.get("url", "")),
-                    highlights=_str_list(item.get("highlights", []))
+                    pr_url=_str(item.get("pr_url", "")),
+                    pr_ref=_str(item.get("pr_ref", "")),
+                    highlights=_str_list(item.get("highlights", [])),
+                    provenance=dict(item.get("provenance", {})) if isinstance(item.get("provenance", {}), dict) else {}
                 ))
         if not open_source and data.get("volunteer"):
             for item in data.get("volunteer", []):
@@ -343,3 +351,153 @@ class ResumeData:
     @classmethod
     def from_json(cls, json_str: str) -> "ResumeData":
         return cls.from_dict(json.loads(json_str))
+
+    @classmethod
+    def json_schema(cls) -> Dict[str, Any]:
+        """Returns a JSON Schema Draft 2020-12 definition for ResumeData."""
+        str_prop = {"type": "string"}
+        str_list_prop = {"type": "array", "items": {"type": "string"}}
+        return {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "title": "ResumeData",
+            "type": "object",
+            "required": ["basics"],
+            "properties": {
+                "basics": {
+                    "type": "object",
+                    "required": ["name", "email"],
+                    "properties": {
+                        "name": str_prop,
+                        "label": str_prop,
+                        "email": {"type": "string", "format": "email"},
+                        "phone": str_prop,
+                        "url": {"type": "string", "format": "uri"},
+                        "summary": str_prop,
+                        "location": {
+                            "type": "object",
+                            "properties": {
+                                "city": str_prop,
+                                "region": str_prop,
+                                "country_code": str_prop,
+                                "postal_code": str_prop,
+                                "address": str_prop,
+                            },
+                        },
+                        "profiles": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "properties": {"network": str_prop, "username": str_prop, "url": str_prop},
+                            },
+                        },
+                    },
+                },
+                "work": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "name": str_prop,
+                            "position": str_prop,
+                            "url": str_prop,
+                            "start_date": str_prop,
+                            "end_date": str_prop,
+                            "summary": str_prop,
+                            "highlights": str_list_prop,
+                            "location": str_prop,
+                        },
+                    },
+                },
+                "education": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "institution": str_prop,
+                            "url": str_prop,
+                            "area": str_prop,
+                            "study_type": str_prop,
+                            "start_date": str_prop,
+                            "end_date": str_prop,
+                            "score": str_prop,
+                            "courses": str_list_prop,
+                            "highlights": str_list_prop,
+                        },
+                    },
+                },
+                "open_source": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "project": str_prop,
+                            "role": str_prop,
+                            "url": str_prop,
+                            "pr_url": str_prop,
+                            "pr_ref": str_prop,
+                            "highlights": str_list_prop,
+                            "provenance": {"type": "object"},
+                        },
+                    },
+                },
+                "projects": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "name": str_prop,
+                            "description": str_prop,
+                            "highlights": str_list_prop,
+                            "keywords": str_list_prop,
+                            "start_date": str_prop,
+                            "end_date": str_prop,
+                            "url": str_prop,
+                            "roles": str_list_prop,
+                            "provenance": {"type": "object"},
+                        },
+                    },
+                },
+                "skills": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {"name": str_prop, "level": str_prop, "keywords": str_list_prop},
+                    },
+                },
+                "certificates": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {"name": str_prop, "date": str_prop, "issuer": str_prop, "url": str_prop},
+                    },
+                },
+                "awards": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {"title": str_prop, "date": str_prop, "awarder": str_prop, "summary": str_prop},
+                    },
+                },
+                "publications": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "name": str_prop,
+                            "publisher": str_prop,
+                            "release_date": str_prop,
+                            "url": str_prop,
+                            "summary": str_prop,
+                        },
+                    },
+                },
+                "languages": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {"language": str_prop, "fluency": str_prop},
+                    },
+                },
+                "meta": {"type": "object"},
+            },
+        }

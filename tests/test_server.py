@@ -79,7 +79,7 @@ class TestStudioServer(unittest.TestCase):
         mock_httpd = MagicMock()
         mock_httpd.__enter__.return_value = mock_httpd
         mock_httpd.serve_forever.side_effect = KeyboardInterrupt()
-        with patch("socketserver.TCPServer", return_value=mock_httpd) as mock_tcp:
+        with patch("http.server.ThreadingHTTPServer", return_value=mock_httpd) as mock_tcp:
             srv.run_server(port=8765, open_browser=False)
             mock_tcp.assert_called_once_with(("127.0.0.1", 8765), srv.StudioRequestHandler)
 
@@ -144,8 +144,9 @@ class TestStudioServer(unittest.TestCase):
 
         self.assertEqual(handler._response_status, 200)
         resp_data = json.loads(handler.wfile.getvalue().decode("utf-8"))
-        self.assertGreaterEqual(resp_data["score"], 80)
+        self.assertLessEqual(resp_data["score"], 70)
         self.assertIn("go", [k.lower() for k in resp_data["matched_keywords"]])
+        self.assertIn("go", [k.lower() for k in resp_data.get("unverified_matched_keywords", [])])
 
     def test_post_compile_pdf_endpoint(self):
         import tempfile
@@ -304,12 +305,51 @@ class TestStudioServer(unittest.TestCase):
         self.assertIn("basics_changed", resp_data)
         self.assertIn("email", resp_data["basics_changed"])
 
-    def test_404_not_found(self):
+    def test_cross_origin_post_rejected(self):
         handler = DummyStudioHandler()
-        handler.path = "/api/nonexistent_endpoint"
+        handler.path = "/api/parse"
+        payload = b"{}"
+        handler.rfile = BytesIO(payload)
+        handler.headers = {
+            "Content-Length": str(len(payload)),
+            "Origin": "https://evil.example",
+        }
         handler.do_POST()
+        self.assertEqual(handler._response_status, 403)
 
-        self.assertEqual(handler._response_status, 404)
+    def test_oversized_post_body_rejected(self):
+        import resume_forge.web.server as srv
+        handler = DummyStudioHandler()
+        handler.path = "/api/parse"
+        handler.rfile = BytesIO(b"")
+        handler.headers = {"Content-Length": str(srv.MAX_BODY_BYTES + 1)}
+        handler.do_POST()
+        self.assertEqual(handler._response_status, 413)
+
+    def test_404_not_found(self):
+        h_404 = DummyStudioHandler()
+        h_404.path = "/api/nonexistent_endpoint"
+        h_404.do_POST()
+        self.assertEqual(h_404._response_status, 404)
+        err = json.loads(h_404.wfile.getvalue().decode("utf-8"))
+        self.assertIn("error", err)
+
+        h_get_404 = DummyStudioHandler()
+        h_get_404.path = "/api/nonexistent_endpoint"
+        h_get_404.do_GET()
+        self.assertEqual(h_get_404._response_status, 404)
+        self.assertIn("error", json.loads(h_get_404.wfile.getvalue().decode("utf-8")))
+
+    def test_error_responses_always_return_json(self):
+        handler = DummyStudioHandler()
+        handler.path = "/api/parse"
+        handler.rfile = BytesIO(b"")
+        handler.headers = {"Content-Length": "-5"}
+        handler.do_POST()
+        self.assertEqual(handler._response_status, 400)
+        self.assertEqual(handler._response_headers.get("Content-Type"), "application/json; charset=utf-8")
+        err = json.loads(handler.wfile.getvalue().decode("utf-8"))
+        self.assertIn("error", err)
 
 
 if __name__ == "__main__":

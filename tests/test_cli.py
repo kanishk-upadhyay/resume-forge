@@ -149,7 +149,8 @@ Sincerely, \\ Grace Hopper
         mock_resp.read.return_value = html_page.encode("utf-8")
         mock_resp.__enter__.return_value = mock_resp
 
-        with patch("resume_forge.core.fetcher.urllib.request.urlopen", return_value=mock_resp):
+        mock_resp.geturl.return_value = "https://jobs.example.com/staff-systems"
+        with patch("resume_forge.core.fetcher._open_url", return_value=mock_resp):
             with patch.object(sys, 'argv', ["resume-forge", "audit", self.tex_file, "--jd-url", "https://jobs.example.com/staff-systems"]):
                 with patch('sys.stdout', new=StringIO()) as fake_out:
                     main()
@@ -391,6 +392,22 @@ Sincerely, \\ Grace Hopper
                             self.assertEqual(cm.exception.code, 0)
                             self.assertIn("cancelled", fake_out.getvalue())
             self.assertFalse(out_tex.exists())
+
+    def test_cli_hunt_accepts_plugin_provider_and_rejects_unknown(self):
+        from resume_forge.providers.registry import ATSProviderRegistry
+
+        with patch.object(ATSProviderRegistry, "all_names", return_value=["greenhouse", "custom_plugin"]):
+            with patch("resume_forge.core.hunter.JobHunter.hunt", return_value=[]):
+                with patch.object(sys, "argv", ["resume-forge", "hunt", "-p", "custom_plugin"]):
+                    with patch("sys.stdout", new=StringIO()):
+                        main()
+
+            with patch.object(sys, "argv", ["resume-forge", "hunt", "-p", "definitely_unknown"]):
+                with patch("sys.stderr", new=StringIO()) as fake_err:
+                    with self.assertRaises(SystemExit) as cm:
+                        main()
+                    self.assertEqual(cm.exception.code, 1)
+                    self.assertIn("Unknown provider", fake_err.getvalue())
 
 
 

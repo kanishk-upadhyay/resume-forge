@@ -3,12 +3,12 @@
 Powered by:
 - YAKE (Yet Another Keyword Extractor) for multi-word engineering keyphrases
 - scikit-learn TF-IDF Vectorizer & Cosine Similarity for true document overlap
-- Canonical Technical Ontology (500+ standard engineering entities)
+- Canonical Technical Ontology (curated technology families and aliases)
 - Google XYZ formula & single-page budget compliance
 """
 
 import re
-from typing import Dict, List, Any, Optional, Set
+from typing import Dict, List, Any, Optional, Set, Tuple
 
 try:
     import yake
@@ -102,19 +102,27 @@ CANONICAL_TECH_ONTOLOGY: Dict[str, str] = {
     "kubernetes": "Kubernetes", "k8s": "Kubernetes", "git": "Git", "gitlab": "GitLab CI/CD",
     "github actions": "GitHub Actions", "ci/cd": "CI/CD Pipelines", "cicd": "CI/CD Pipelines",
     "nginx": "Nginx", "redis": "Redis", "postgresql": "PostgreSQL", "postgres": "PostgreSQL",
-    "mysql": "MySQL", "sqlite": "SQLite", "fastapi": "FastAPI", "flask": "Flask",
+    "mysql": "MySQL", "sqlite": "SQLite", "mongodb": "MongoDB", "mongo": "MongoDB",
+    "fastapi": "FastAPI", "flask": "Flask", "graphql": "GraphQL", "kafka": "Kafka",
+    "aws": "AWS", "gcp": "GCP", "azure": "Azure", "terraform": "Terraform",
     "grpc": "gRPC", "rest": "REST APIs", "restful": "REST APIs", "api": "REST APIs", "apis": "REST APIs",
     "microservices": "Microservices", "distributed systems": "Distributed Systems",
     "distributed": "Distributed Systems", "high throughput": "High-Throughput I/O",
     "sqlalchemy": "SQLAlchemy", "orm": "ORM Architecture", "redux": "Redux",
 
+    # AI / ML & Data
+    "pytorch": "PyTorch", "tensorflow": "TensorFlow", "cuda": "CUDA",
+    "llm": "LLMs", "llms": "LLMs", "rag": "RAG",
+
     # Web & Native macOS/iOS
     "react": "React", "vue": "Vue.js", "vue.js": "Vue.js", "next.js": "Next.js", "nextjs": "Next.js",
+    "nest.js": "Nest.js", "nestjs": "Nest.js", "three.js": "Three.js", "threejs": "Three.js", "vite": "Vite",
     "node.js": "Node.js", "nodejs": "Node.js", "swiftui": "SwiftUI", "appkit": "AppKit",
     "cocoa": "Cocoa", "instruments": "Instruments Profiling", "xctest": "XCTest",
     "apple silicon": "Apple Silicon Optimization", "pwa": "PWA Architecture",
     "service worker": "Service Workers", "service workers": "Service Workers",
-    "tailwind": "Tailwind CSS", "web performance": "Web Performance", "spa": "SPA Architecture",
+    "tailwind": "Tailwind CSS", "tailwind css": "Tailwind CSS", "tailwindcss": "Tailwind CSS",
+    "tailwind-css": "Tailwind CSS", "web performance": "Web Performance", "spa": "SPA Architecture",
 
     # Core CS & Quality
     "algorithms": "Algorithms", "data structures": "Data Structures",
@@ -131,7 +139,7 @@ SPECIAL_TOKEN_PATTERNS = {
     "node.js": r"(?<![a-zA-Z0-9])node\.js(?![a-zA-Z0-9])",
     "vue.js": r"(?<![a-zA-Z0-9])vue\.js(?![a-zA-Z0-9])",
     "next.js": r"(?<![a-zA-Z0-9])next\.js(?![a-zA-Z0-9])",
-    "c": r"(?<![a-zA-Z0-9])c(?![a-zA-Z0-9+#])",
+    "c": r"(?<![a-zA-Z0-9-])c(?![a-zA-Z0-9+#-])",
     "js": r"(?<![a-zA-Z0-9.])js(?![a-zA-Z0-9])",
     "ts": r"(?<![a-zA-Z0-9.])ts(?![a-zA-Z0-9])",
     "r": r"(?<![a-zA-Z0-9])r(?![a-zA-Z0-9])",
@@ -160,6 +168,94 @@ class ATSAnalyzer:
                 if canonical not in matched:
                     matched.append(canonical)
         return matched
+
+    @staticmethod
+    def _split_jd_sections(job_description: str) -> Tuple[str, str, str]:
+        """Partition a job description into (required_text, preferred_text, general_text)."""
+        req_chunks: List[str] = []
+        pref_chunks: List[str] = []
+        gen_chunks: List[str] = []
+
+        current = "general"
+        req_re = re.compile(
+            r'^\s*(?:#+|>|\*|-)?\s*(?:minimum\s+qualifications|basic\s+qualifications|required(?:\s+skills|\s+qualifications)?|requirements|what\s+you(?:\'ll|\s+will)?\s+need|must\s+have|who\s+you\s+are)\b',
+            re.IGNORECASE,
+        )
+        pref_re = re.compile(
+            r'^\s*(?:#+|>|\*|-)?\s*(?:preferred(?:\s+qualifications|\s+skills)?|nice\s+to\s+have|bonus(?:\s+points)?|good\s+to\s+have|plus(?:es)?|desired\s+skills)\b',
+            re.IGNORECASE,
+        )
+        gen_re = re.compile(
+            r'^\s*(?:#+|>|\*|-)?\s*(?:about\s+(?:us|the\s+role)|responsibilities|what\s+you(?:\'ll|\s+will)\s+do|benefits|compensation|equal\s+opportunity)\b',
+            re.IGNORECASE,
+        )
+
+        for line in job_description.splitlines():
+            stripped = line.strip()
+            if not stripped:
+                continue
+            is_header_shape = (
+                not re.match(r'^[-*•]\s+', stripped)
+                and (len(stripped) <= 65 or stripped.endswith(":") or stripped.startswith("#"))
+            )
+            if is_header_shape:
+                if pref_re.search(stripped):
+                    current = "preferred"
+                elif req_re.search(stripped):
+                    current = "required"
+                elif gen_re.search(stripped):
+                    current = "general"
+
+            if current == "required":
+                req_chunks.append(stripped)
+            elif current == "preferred":
+                pref_chunks.append(stripped)
+            else:
+                gen_chunks.append(stripped)
+
+        return "\n".join(req_chunks), "\n".join(pref_chunks), "\n".join(gen_chunks)
+
+    @staticmethod
+    def _compute_pure_tfidf_cosine(doc_a: str, doc_b: str) -> float:
+        """Pure-Python sublinear-TF + domain-IDF cosine similarity over unigrams and bigrams."""
+        import math
+        from collections import Counter
+
+        stop = {
+            "a", "an", "and", "are", "as", "at", "be", "by", "for", "from", "has",
+            "have", "in", "is", "it", "of", "on", "or", "that", "the", "to", "was",
+            "were", "will", "with", "you", "your", "our", "we", "this", "their",
+        }
+
+        def _ngrams(text: str) -> List[str]:
+            toks = [t for t in re.findall(r'[a-z0-9\+\#\.]{2,}|(?<![a-z0-9-])(?:c|r)(?![a-z0-9+#-])', text.lower()) if t not in stop]
+            bigrams = [f"{toks[i]}_{toks[i + 1]}" for i in range(len(toks) - 1)]
+            return toks + bigrams
+
+        tf_a = Counter(_ngrams(doc_a))
+        tf_b = Counter(_ngrams(doc_b))
+        if not tf_a or not tf_b:
+            return 0.0
+
+        # Use sublinear TF and boost technical/bigram terms instead of 2-doc IDF inversion
+        tech_terms = set(CANONICAL_TECH_ONTOLOGY.keys())
+        vocab = set(tf_a.keys()) | set(tf_b.keys())
+        dot = 0.0
+        norm_a = 0.0
+        norm_b = 0.0
+        for term in vocab:
+            weight = 2.0 if (term in tech_terms or "_" in term) else 1.0
+            ca = tf_a.get(term, 0)
+            cb = tf_b.get(term, 0)
+            wa = (1.0 + math.log(ca)) * weight if ca > 0 else 0.0
+            wb = (1.0 + math.log(cb)) * weight if cb > 0 else 0.0
+            dot += wa * wb
+            norm_a += wa * wa
+            norm_b += wb * wb
+
+        if norm_a <= 0.0 or norm_b <= 0.0:
+            return 0.0
+        return dot / (math.sqrt(norm_a) * math.sqrt(norm_b))
 
     def analyze(self, job_description: str = "") -> Dict[str, Any]:
         """Runs a complete calibrated 4-pillar ATS audit."""
@@ -289,23 +385,55 @@ class ATSAnalyzer:
         elif page_budget_pct < 70:
             page_status = "Spare Room: Space for additional projects or metrics"
 
-        # 5. Technical Skills Extraction (Ontology + YAKE) & TF-IDF Cosine Similarity
+        # 5. Technical Skills Extraction (Required vs Preferred weighting + Semantic Similarity)
         matched_keywords: List[str] = []
+        unverified_matched: List[str] = []
         missing_keywords: List[str] = []
-        core_tech_score = 100
-        domain_relevance_score = 80
+        required_missing: List[str] = []
+        preferred_missing: List[str] = []
+        semantic_similarity_pct = 0
+        has_jd = bool(job_description and job_description.strip())
+        # Without a JD there is nothing to align against, so the alignment pillars
+        # are "not evaluated" (0) instead of silently perfect (100/80).
+        core_tech_score = 100 if has_jd else 0
+        domain_relevance_score = 80 if has_jd else 0
         impact_score = int(verb_pct * 0.5 + min(100.0, metric_pct * 1.5) * 0.5)
 
+        # Include every section that is printed on the PDF. Project tech tags and
+        # open-source context are visible to a human/ATS reader, so scoring the
+        # resume without them made project-importance changes invisible to the
+        # score. Bullets alone are not the whole document.
+        project_text = " ".join(
+            " ".join(part for part in (p.name, p.description, ", ".join(p.keywords)) if part)
+            for p in self.data.projects
+        )
+        open_source_text = " ".join(
+            " ".join(part for part in (o.project, o.role) if part)
+            for o in self.data.open_source
+        )
         resume_full_text = " ".join([
             b.name, b.summary,
             " ".join(all_bullets),
+            project_text,
+            open_source_text,
             " ".join([f"{s.name}: {', '.join(s.keywords)}" for s in self.data.skills])
         ])
+        skill_text = " ".join([f"{s.name}: {', '.join(s.keywords)}" for s in self.data.skills])
+        evidence_text = " ".join([
+            b.summary,
+            " ".join(all_bullets),
+            project_text,
+            open_source_text,
+        ])
         candidate_skills = self._extract_canonical_skills(resume_full_text)
+        evidence_skills = self._extract_canonical_skills(evidence_text)
 
-        if job_description and job_description.strip():
+        if has_jd:
             jd_clean = job_description.strip()
-            required_skills = self._extract_canonical_skills(jd_clean)
+            req_text, pref_text, gen_text = self._split_jd_sections(jd_clean)
+            req_skills = self._extract_canonical_skills(req_text) if req_text else []
+            pref_skills = self._extract_canonical_skills(pref_text) if pref_text else []
+            all_jd_skills = self._extract_canonical_skills(jd_clean)
 
             # Extract dynamic multi-word phrases using YAKE
             if HAS_YAKE and yake is not None:
@@ -315,42 +443,48 @@ class ATSAnalyzer:
                     for yk, score in yake_kws:
                         y_lower = yk.lower()
                         for tok, canonical in CANONICAL_TECH_ONTOLOGY.items():
-                            if match_tech_token(tok, y_lower) and canonical not in required_skills:
-                                required_skills.append(canonical)
+                            if match_tech_token(tok, y_lower) and canonical not in all_jd_skills:
+                                all_jd_skills.append(canonical)
                 except Exception:
                     pass
 
-            if required_skills:
-                for req in required_skills:
-                    if req in candidate_skills:
-                        matched_keywords.append(req)
-                    else:
-                        missing_keywords.append(req)
+            if all_jd_skills:
+                req_set = set(req_skills)
+                pref_set = set(pref_skills) - req_set
+                total_weight = 0.0
+                matched_weight = 0.0
 
-                core_tech_score = int((len(matched_keywords) / max(1, len(required_skills))) * 100)
-
-            # TF-IDF Vectorizer Cosine Similarity
-            if HAS_SKLEARN and TfidfVectorizer is not None and cosine_similarity is not None:
-                try:
-                    custom_stops = list(set(ENGLISH_STOP_WORDS) - {"go", "c", "r", "next", "system", "well"})
-                    tfidf = TfidfVectorizer(stop_words=custom_stops, ngram_range=(1, 2))
-                    mat = tfidf.fit_transform([resume_full_text, jd_clean])
-                    raw_sim = float(cosine_similarity(mat[0:1], mat[1:2])[0][0])
-                    # Scale raw similarity (typically 0.10 - 0.45 for resumes) to a calibrated 0-100 score
-                    base_sim = min(100, max(20, int(raw_sim * 250 + 25)))
-                    if core_tech_score >= 80:
-                        domain_relevance_score = max(int(core_tech_score * 0.8), base_sim)
-                    elif core_tech_score >= 50:
-                        domain_relevance_score = max(int(core_tech_score * 0.65), base_sim)
+                for skill in all_jd_skills:
+                    if skill in req_set:
+                        w = 2.0
+                    elif skill in pref_set:
+                        w = 0.5
                     else:
-                        domain_relevance_score = base_sim
-                except Exception:
-                    domain_relevance_score = max(70, int(core_tech_score * 0.75))
-            else:
-                domain_relevance_score = max(70, int(core_tech_score * 0.75))
+                        w = 1.0
+                    total_weight += w
+                    if skill in evidence_skills:
+                        matched_keywords.append(skill)
+                        matched_weight += w
+                    elif skill in candidate_skills:
+                        matched_keywords.append(skill)
+                        unverified_matched.append(skill)
+                        matched_weight += w * 0.65
+                    else:
+                        if skill in pref_set:
+                            preferred_missing.append(skill)
+                        else:
+                            required_missing.append(skill)
+
+                missing_keywords = required_missing + preferred_missing
+                core_tech_score = min(100, int((matched_weight / max(0.5, total_weight)) * 100))
+
+            # Unified sublinear-TF + domain-IDF cosine similarity (preserves C++, C#, .NET, C, R)
+            raw_sim = self._compute_pure_tfidf_cosine(resume_full_text, jd_clean)
+            semantic_similarity_pct = min(100, max(0, int(raw_sim * 100)))
+            domain_relevance_score = min(100, max(15, int(raw_sim * 220 + 20)))
 
         # 6. Composite 4-Pillar Score Calculation
-        if job_description and job_description.strip():
+        if has_jd:
             # Pillar Weights: Tech (40%), Domain (30%), Impact (20%), Budget/Hygiene (10%)
             composite_score = int(
                 0.40 * core_tech_score +
@@ -362,7 +496,7 @@ class ATSAnalyzer:
         else:
             composite_score = max(0, min(100, base_hygiene_score))
 
-        if core_tech_score >= 80:
+        if has_jd and matched_keywords and core_tech_score >= 80:
             strengths.append(f"High technical alignment: {len(matched_keywords)} core skills matched.")
         if missing_keywords:
             suggestions.append(f"Missing core competencies: {', '.join(missing_keywords[:4])}.")
@@ -383,7 +517,12 @@ class ATSAnalyzer:
             "suggestions": suggestions,
             "cliches_detected": found_cliches,
             "matched_keywords": matched_keywords[:20],
-            "missing_keywords": missing_keywords[:12]
+            "unverified_matched_keywords": unverified_matched[:20],
+            "missing_keywords": missing_keywords[:12],
+            "required_missing": required_missing[:12],
+            "preferred_missing": preferred_missing[:12],
+            "semantic_similarity_percent": semantic_similarity_pct,
+            "jd_evaluated": has_jd
         }
 
     @property

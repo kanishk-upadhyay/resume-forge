@@ -52,6 +52,14 @@ class BaseTemplate(ABC):
             return ""
         return re.sub(r'^https?://', '', url).rstrip('/')
 
+    @staticmethod
+    def safe_url(url: Optional[str], default: str = "") -> str:
+        """Escapes a URL for an href and rejects non-http(s)/mailto schemes."""
+        raw = (url or "").strip()
+        if not re.match(r'^(?:https?:|mailto:)', raw, re.IGNORECASE):
+            return default
+        return html_escape(raw)
+
     @classmethod
     def get_profile_url(cls, p) -> str:
         """Returns valid profile URL, inferring standard URLs from username if empty."""

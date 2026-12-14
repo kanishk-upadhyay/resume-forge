@@ -45,6 +45,9 @@ seen_jobs.json
 inbox_feed.json
 github_highlights.json
 thunderbird_state.json
+hunt/
+resumes/
+base_resume.tex
 
 # Generated CI / test artifacts
 examples/test_resume.json

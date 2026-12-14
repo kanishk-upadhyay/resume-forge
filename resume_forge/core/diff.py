@@ -96,8 +96,8 @@ class ResumeDiffResult:
                 {
                     "institution": e.institution,
                     "status": e.status,
-                    "old_degree": e.old_study_type,
-                    "new_degree": e.new_study_type,
+                    "old_degree": e.old_degree,
+                    "new_degree": e.new_degree,
                     "old_dates": e.old_dates,
                     "new_dates": e.new_dates
                 }
@@ -291,7 +291,7 @@ class ResumeDiffEngine:
     """Computes AST-level diffs between two ResumeData instances."""
 
     @classmethod
-    def diff(cls, old_data: ResumeData, new_data: ResumeData) -> ResumeDiffResult:
+    def diff(cls, old_data: ResumeData, new_data: ResumeData, job_description: str = "") -> ResumeDiffResult:
         result = ResumeDiffResult()
 
         # 1. Compare Basics
@@ -490,8 +490,8 @@ class ResumeDiffEngine:
         result.languages_removed = sorted(list(l1 - l2))
 
         # 5. Calculate ATS scores
-        ats1 = ATSAnalyzer(old_data).analyze()
-        ats2 = ATSAnalyzer(new_data).analyze()
+        ats1 = ATSAnalyzer(old_data).analyze(job_description=job_description)
+        ats2 = ATSAnalyzer(new_data).analyze(job_description=job_description)
 
         result.score_before = ats1["score"]
         result.score_after = ats2["score"]

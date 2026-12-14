@@ -3,7 +3,6 @@
 import re
 from typing import Optional
 from .schema import ResumeData
-from ..templates import TemplateRegistry
 
 
 class ResumeExporter:
@@ -116,6 +115,7 @@ class ResumeExporter:
 
     def to_latex(self, template: str = "cern") -> str:
         """Generates industry-standard, ATS-optimized single-page LaTeX code using the specified template."""
+        from ..templates import TemplateRegistry
         tmpl = TemplateRegistry.get(template)
         return tmpl.render_latex(self.data)
 
@@ -128,6 +128,7 @@ class ResumeExporter:
         paper_size: str = "letter"
     ) -> str:
         """Generates pixel-perfect HTML styled for single-page print-to-PDF."""
+        from ..templates import TemplateRegistry
         # Handle backward compatibility where someone called to_html(10.0, 1.25, 0.4)
         if isinstance(template, (int, float)):
             f_size = float(template)

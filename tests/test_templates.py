@@ -223,5 +223,34 @@ class TestTemplateEngine(unittest.TestCase):
                 self.assertEqual(pages, 1, f"Template {tmpl_name} failed single-page budget: produced {pages} pages")
 
 
+    def test_open_source_pr_link_rendered_in_templates(self):
+        """The upstream PR reference is a clickable link, not bare prose."""
+        data = ResumeData(
+            basics=Basics(name="Alex Morgan", email="alex@example.com"),
+            open_source=[
+                OpenSourceItem(
+                    project="TetherKit",
+                    role="Upstream Contributor",
+                    url="https://github.com/XiaoMiku01/TetherKit",
+                    pr_url="https://github.com/XiaoMiku01/TetherKit/pull/32",
+                    pr_ref="PR #32",
+                    highlights=["Opened 14 upstream PRs covering USB transport."],
+                )
+            ],
+        )
+
+        cern_html = TemplateRegistry.get("cern").render_html(data)
+        self.assertIn('href="https://github.com/XiaoMiku01/TetherKit/pull/32"', cern_html)
+        self.assertIn("PR #32", cern_html)
+
+        cern_tex = TemplateRegistry.get("cern").render_latex(data)
+        self.assertIn(r"\href{https://github.com/XiaoMiku01/TetherKit/pull/32}", cern_tex)
+        self.assertIn(r"PR \#32", cern_tex)
+
+        harvard_tex = TemplateRegistry.get("harvard").render_latex(data)
+        self.assertIn(r"\href{https://github.com/XiaoMiku01/TetherKit/pull/32}", harvard_tex)
+        self.assertIn(r"PR \#32", harvard_tex)
+
+
 if __name__ == "__main__":
     unittest.main()

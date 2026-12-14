@@ -98,6 +98,11 @@ class TestResumeDiffEngine(unittest.TestCase):
         self.assertEqual(edu_by_name[orig_inst].status, "modified")
         self.assertEqual(edu_by_name[orig_inst].new_degree, "M.S. in Computer Science")
 
+        # Regression: to_dict() must use the real EducationDiff attribute names.
+        edu_dict = {e["institution"]: e for e in res.to_dict()["education"]}
+        self.assertEqual(edu_dict[orig_inst]["old_degree"], self.r1.education[0].study_type)
+        self.assertEqual(edu_dict[orig_inst]["new_degree"], "M.S. in Computer Science")
+
         term_output = res.format_terminal(color=False)
         self.assertIn("Education", term_output)
         self.assertIn("Stanford University", term_output)

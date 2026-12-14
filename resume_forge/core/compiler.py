@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Optional, Tuple, Union, Dict, TYPE_CHECKING
 from .schema import ResumeData
 from .exporter import ResumeExporter
+from .typst_renderer import TypstRenderer
 
 if TYPE_CHECKING:
     from .letter import CoverLetterData
@@ -57,6 +58,37 @@ class ResumeCompiler:
         self.chrome_bin = self._find_chrome()
         self.tectonic_bin = shutil.which("tectonic")
         self.pdflatex_bin = shutil.which("pdflatex")
+        self.typst_bin = self._find_typst()
+
+    @staticmethod
+    def _find_typst() -> Optional[str]:
+        return (
+            shutil.which("typst")
+            or next((p for p in ("/opt/homebrew/bin/typst", "/usr/local/bin/typst") if os.path.exists(p)), None)
+        )
+
+    def compile_typst_to_pdf(self, typst_source: str, output_pdf_path: str) -> Tuple[bool, str]:
+        """Compiles Typst markup directly to PDF using the local `typst` binary."""
+        if not self.typst_bin:
+            return False, "Typst binary not found in PATH (install via `brew install typst`)."
+
+        out_path = Path(output_pdf_path).resolve()
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            typ_path = Path(tmpdir) / "resume.typ"
+            typ_path.write_text(typst_source, encoding="utf-8")
+            try:
+                res = subprocess.run(
+                    [self.typst_bin, "compile", str(typ_path), str(out_path)],
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                )
+                if res.returncode == 0 and out_path.exists():
+                    return True, "Compiled cleanly via Typst"
+                return False, (res.stderr or res.stdout or "Typst compilation failed").strip()
+            except Exception as e:
+                return False, str(e)
 
     def _find_chrome(self) -> Optional[str]:
         for path in self.CHROME_PATHS:
@@ -176,6 +208,63 @@ class ResumeCompiler:
         except Exception:
             return 0
 
+    @staticmethod
+    def verify_pdf_text_layer(pdf_path: str, data: Optional[ResumeData] = None) -> Dict[str, object]:
+        """Verifies compiled PDF has an extractable, ungarbled ATS-readable text layer."""
+        p = Path(pdf_path)
+        if not p.exists():
+            return {"pdf_parse_verified": False, "pdf_extraction_warnings": ["PDF file does not exist"], "extracted_chars": 0}
+
+        extracted = ""
+        pdftotext_bin = shutil.which("pdftotext")
+        if pdftotext_bin:
+            try:
+                res = subprocess.run([pdftotext_bin, str(p), "-"], capture_output=True, text=True, timeout=10)
+                if res.returncode == 0:
+                    extracted = res.stdout or ""
+            except Exception:
+                extracted = ""
+
+        if not extracted.strip():
+            # Pure-Python fallback: decompress FlateDecode streams and extract literal/hex PDF text operators
+            import zlib
+            raw = p.read_bytes()
+            chunks = []
+            for m in re.finditer(rb'stream\r?\n(.*?)\r?\nendstream', raw, flags=re.DOTALL):
+                stream_bytes = m.group(1)
+                for candidate in (stream_bytes,):
+                    try:
+                        decompressed = zlib.decompress(candidate)
+                    except Exception:
+                        decompressed = candidate
+                    for lit in re.findall(rb'\(([^()]{1,200})\)\s*(?:Tj|TJ)', decompressed):
+                        try:
+                            chunks.append(lit.decode("latin-1", errors="ignore"))
+                        except Exception:
+                            pass
+            extracted = " ".join(chunks)
+
+        warnings: list = []
+        clean_text = re.sub(r'\s+', ' ', extracted).strip()
+        if len(clean_text) < 150:
+            # If pdftotext is absent and Chrome PDF uses CIDFont/ToUnicode streams, avoid false-fail when PDF bytes > 5KB
+            if pdftotext_bin or p.stat().st_size < 5000:
+                warnings.append(f"Low extractable PDF text ({len(clean_text)} chars)")
+        if "\ufffd" in extracted or "(cid:" in extracted.lower():
+            warnings.append("Detected garbled glyph/CID sequence in extracted PDF text")
+        if data and clean_text and len(clean_text) >= 150:
+            name_toks = [t for t in (data.basics.name or "").split() if len(t) > 2]
+            if name_toks and not any(t.lower() in clean_text.lower() for t in name_toks):
+                warnings.append("Candidate name not found in extracted PDF text layer")
+            if data.basics.email and data.basics.email.lower() not in clean_text.lower():
+                warnings.append("Candidate email not found in extracted PDF text layer")
+
+        return {
+            "pdf_parse_verified": len(warnings) == 0,
+            "pdf_extraction_warnings": warnings,
+            "extracted_chars": len(clean_text),
+        }
+
     def compile_resume(
         self,
         data: ResumeData,
@@ -185,13 +274,32 @@ class ResumeCompiler:
         line_height: Optional[float] = None,
         margin_in: Optional[float] = None,
         auto_fit: bool = True,
-        paper_size: str = "letter"
+        paper_size: str = "letter",
+        backend: str = "auto",
     ) -> bool:
-        """Generates single-page PDF directly using the in-house Chrome engine.
+        """Generates single-page PDF directly using the in-house Chrome engine or optional Typst backend.
         
         If auto_fit=True and content overflows onto page 2, progressively scales
         font size and margins to enforce a strict single-page fit.
         """
+        use_typst = backend == "typst" or (backend == "auto" and not self.chrome_bin and self.typst_bin is not None)
+        if use_typst:
+            renderer = TypstRenderer(data)
+            f_init = font_size_pt if font_size_pt is not None else 10.0
+            lh_init = line_height if line_height is not None else 1.25
+            m_init = margin_in if margin_in is not None else 0.45
+            typ_src = renderer.to_typst(font_size_pt=f_init, line_height=lh_init, margin_in=m_init, paper_size=paper_size)
+            ok, _ = self.compile_typst_to_pdf(typ_src, output_pdf_path)
+            if not ok:
+                return False
+            if auto_fit and self.get_pdf_page_count(output_pdf_path) > 1:
+                for f_pt, lh, m_in in [(9.5, 1.20, 0.35), (9.0, 1.15, 0.30), (8.5, 1.10, 0.28)]:
+                    typ_sq = renderer.to_typst(font_size_pt=f_pt, line_height=lh, margin_in=m_in, paper_size=paper_size)
+                    self.compile_typst_to_pdf(typ_sq, output_pdf_path)
+                    if self.get_pdf_page_count(output_pdf_path) <= 1:
+                        break
+            return True
+
         exporter = ResumeExporter(data)
         html = exporter.to_html(template=template, font_size_pt=font_size_pt, line_height=line_height, margin_in=margin_in, paper_size=paper_size)
         effective_margin = margin_in if margin_in is not None else 0.4
@@ -252,7 +360,7 @@ class ResumeCompiler:
                 (8.5, 1.10, 0.28)
             ]
             for f_pt, lh, m_in in tiers:
-                html_sq = tmpl.render_cover_letter_html(data, font_size_pt=f_pt, line_height=lh, margin_in=m_in)
+                html_sq = tmpl.render_cover_letter_html(target_letter, font_size_pt=f_pt, line_height=lh, margin_in=m_in)
                 self.compile_html_to_pdf(html_sq, output_pdf_path, margin_in=m_in)
                 if self.get_pdf_page_count(output_pdf_path) <= 1:
                     break

@@ -1,5 +1,13 @@
 // Resume Forge Client App - In-House Reactive Resume Studio
 
+async function parseJsonSafe(resp) {
+  try {
+    return await resp.json();
+  } catch (_) {
+    return { error: resp.statusText || `HTTP ${resp.status}` };
+  }
+}
+
 let currentResume = {
   basics: {
     name: "Alex Morgan",
@@ -26,6 +34,23 @@ let currentResume = {
 let currentZoom = 1.0;
 let currentTemplate = "cern";
 let currentPaperSize = "letter";
+
+// Escape untrusted resume fields before interpolating into innerHTML.
+function esc(value) {
+  return String(value ?? "").replace(/[&<>"']/g, (ch) => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;"
+  })[ch]);
+}
+
+// Only allow benign link schemes, then escape the attribute value.
+function safeHref(value) {
+  const url = String(value ?? "").trim();
+  return /^(https?:|mailto:)/i.test(url) ? esc(url) : "#";
+}
 
 document.addEventListener("DOMContentLoaded", async () => {
   setupThemeToggle();
@@ -154,7 +179,7 @@ function setupActionButtons() {
           margin: parseFloat(document.getElementById("range-margin").value)
         })
       });
-      const data = await resp.json();
+      const data = await parseJsonSafe(resp);
       if (data.success && data.pdf_url) {
         const a = document.createElement("a");
         a.href = data.pdf_url + "?t=" + Date.now();
@@ -183,7 +208,7 @@ function setupActionButtons() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ resume: currentResume, template: currentTemplate })
       });
-      const data = await resp.json();
+      const data = await parseJsonSafe(resp);
       downloadFile(`${currentResume.basics.name.replace(/\s+/g, "_")}_${currentTemplate}.tex`, data.latex);
     } catch (err) {
       const tex = window.ClientResumeEngine ? window.ClientResumeEngine.generateLatex(currentResume) : "";
@@ -240,7 +265,7 @@ function setupActionButtons() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ latex: rawTex })
       });
-      const data = await resp.json();
+      const data = await parseJsonSafe(resp);
       if (data.resume) {
         currentResume = data.resume;
         populateForm();
@@ -272,7 +297,7 @@ function setupActionButtons() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ resume: currentResume, job_description: jd })
       });
-      const audit = await resp.json();
+      const audit = await parseJsonSafe(resp);
       renderAudit(audit);
     } catch (err) {
       if (window.ClientResumeEngine) {
@@ -442,7 +467,7 @@ function setupDragAndDrop() {
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ latex: content })
           });
-          const data = await resp.json();
+          const data = await parseJsonSafe(resp);
           if (data.resume) {
             currentResume = data.resume;
             populateForm();
@@ -485,7 +510,7 @@ function setupJDFetcher() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ url })
       });
-      const data = await resp.json();
+      const data = await parseJsonSafe(resp);
       if (data.text) {
         jdText.value = data.text;
         document.getElementById("btn-run-audit")?.click();
@@ -520,7 +545,7 @@ function setupCoverLetter() {
           template: currentTemplate
         })
       });
-      const data = await resp.json();
+      const data = await parseJsonSafe(resp);
       if (data.latex) {
         downloadFile(`${currentResume.basics.name.replace(/\s+/g, "_")}_${company}_Cover_Letter.tex`, data.latex);
       }
@@ -533,7 +558,7 @@ function setupCoverLetter() {
 async function loadInitialSample() {
   try {
     const resp = await fetch("/api/sample");
-    const data = await resp.json();
+    const data = await parseJsonSafe(resp);
     if (data.resume) {
       currentResume = data.resume;
       document.getElementById("latex-editor").value = data.latex || "";
@@ -569,7 +594,7 @@ async function handleUploadedContent(content, filename) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ latex: content })
     });
-    const data = await resp.json();
+    const data = await parseJsonSafe(resp);
     if (data.resume) {
       currentResume = data.resume;
       document.getElementById("latex-editor").value = content;
@@ -617,20 +642,20 @@ function renderWorkList() {
     box.className = "item-box";
     box.innerHTML = `
       <div class="item-box-header">
-        <span class="item-box-title">${w.position || "Position"} @ ${w.name || "Company"}</span>
+        <span class="item-box-title">${esc(w.position) || "Position"} @ ${esc(w.name) || "Company"}</span>
         <button class="btn-del" onclick="deleteWork(${idx})">✕</button>
       </div>
       <div class="form-grid">
-        <div class="form-group"><label>Role</label><input type="text" value="${w.position || ""}" oninput="updateWork(${idx}, 'position', this.value)"></div>
-        <div class="form-group"><label>Company</label><input type="text" value="${w.name || ""}" oninput="updateWork(${idx}, 'name', this.value)"></div>
-        <div class="form-group"><label>Dates</label><input type="text" value="${w.start_date} – ${w.end_date}" oninput="updateWorkDates(${idx}, this.value)"></div>
-        <div class="form-group"><label>Location</label><input type="text" value="${w.location || ""}" oninput="updateWork(${idx}, 'location', this.value)"></div>
+        <div class="form-group"><label>Role</label><input type="text" value="${esc(w.position)}" oninput="updateWork(${idx}, 'position', this.value)"></div>
+        <div class="form-group"><label>Company</label><input type="text" value="${esc(w.name)}" oninput="updateWork(${idx}, 'name', this.value)"></div>
+        <div class="form-group"><label>Dates</label><input type="text" value="${esc(w.start_date)} – ${esc(w.end_date)}" oninput="updateWorkDates(${idx}, this.value)"></div>
+        <div class="form-group"><label>Location</label><input type="text" value="${esc(w.location)}" oninput="updateWork(${idx}, 'location', this.value)"></div>
       </div>
       <div class="bullets-box">
         <label>Bullet Points (Impact & Outcomes)</label>
         ${(w.highlights || []).map((h, hIdx) => `
           <div class="bullet-row">
-            <textarea rows="2" oninput="updateWorkBullet(${idx}, ${hIdx}, this.value)">${h}</textarea>
+            <textarea rows="2" oninput="updateWorkBullet(${idx}, ${hIdx}, this.value)">${esc(h)}</textarea>
             <button class="btn-del" onclick="deleteWorkBullet(${idx}, ${hIdx})">✕</button>
           </div>
         `).join("")}
@@ -649,14 +674,14 @@ function renderEduList() {
     box.className = "item-box";
     box.innerHTML = `
       <div class="item-box-header">
-        <span class="item-box-title">${e.institution || "Institution"}</span>
+        <span class="item-box-title">${esc(e.institution) || "Institution"}</span>
         <button class="btn-del" onclick="deleteEdu(${idx})">✕</button>
       </div>
       <div class="form-grid">
-        <div class="form-group"><label>Institution</label><input type="text" value="${e.institution || ""}" oninput="updateEdu(${idx}, 'institution', this.value)"></div>
-        <div class="form-group"><label>Degree / Major</label><input type="text" value="${e.study_type || ""}" oninput="updateEdu(${idx}, 'study_type', this.value)"></div>
-        <div class="form-group"><label>Dates</label><input type="text" value="${e.start_date} – ${e.end_date}" oninput="updateEduDates(${idx}, this.value)"></div>
-        <div class="form-group"><label>Location</label><input type="text" value="${e.area || ""}" oninput="updateEdu(${idx}, 'area', this.value)"></div>
+        <div class="form-group"><label>Institution</label><input type="text" value="${esc(e.institution)}" oninput="updateEdu(${idx}, 'institution', this.value)"></div>
+        <div class="form-group"><label>Degree / Major</label><input type="text" value="${esc(e.study_type)}" oninput="updateEdu(${idx}, 'study_type', this.value)"></div>
+        <div class="form-group"><label>Dates</label><input type="text" value="${esc(e.start_date)} – ${esc(e.end_date)}" oninput="updateEduDates(${idx}, this.value)"></div>
+        <div class="form-group"><label>Location</label><input type="text" value="${esc(e.area)}" oninput="updateEdu(${idx}, 'area', this.value)"></div>
       </div>
     `;
     container.appendChild(box);
@@ -671,17 +696,17 @@ function renderOSList() {
     box.className = "item-box";
     box.innerHTML = `
       <div class="item-box-header">
-        <span class="item-box-title">${os.project || "Project"}</span>
+        <span class="item-box-title">${esc(os.project) || "Project"}</span>
         <button class="btn-del" onclick="deleteOS(${idx})">✕</button>
       </div>
       <div class="form-grid">
-        <div class="form-group"><label>Project / Ecosystem</label><input type="text" value="${os.project || ""}" oninput="updateOS(${idx}, 'project', this.value)"></div>
-        <div class="form-group"><label>Role / Scope</label><input type="text" value="${os.role || ""}" oninput="updateOS(${idx}, 'role', this.value)"></div>
+        <div class="form-group"><label>Project / Ecosystem</label><input type="text" value="${esc(os.project)}" oninput="updateOS(${idx}, 'project', this.value)"></div>
+        <div class="form-group"><label>Role / Scope</label><input type="text" value="${esc(os.role)}" oninput="updateOS(${idx}, 'role', this.value)"></div>
       </div>
       <div class="bullets-box">
         ${(os.highlights || []).map((h, hIdx) => `
           <div class="bullet-row">
-            <textarea rows="2" oninput="updateOSBullet(${idx}, ${hIdx}, this.value)">${h}</textarea>
+            <textarea rows="2" oninput="updateOSBullet(${idx}, ${hIdx}, this.value)">${esc(h)}</textarea>
             <button class="btn-del" onclick="deleteOSBullet(${idx}, ${hIdx})">✕</button>
           </div>
         `).join("")}
@@ -700,19 +725,19 @@ function renderProjectList() {
     box.className = "item-box";
     box.innerHTML = `
       <div class="item-box-header">
-        <span class="item-box-title">${p.name || "Project"}</span>
+        <span class="item-box-title">${esc(p.name) || "Project"}</span>
         <button class="btn-del" onclick="deleteProject(${idx})">✕</button>
       </div>
       <div class="form-grid">
-        <div class="form-group"><label>Project Name</label><input type="text" value="${p.name || ""}" oninput="updateProject(${idx}, 'name', this.value)"></div>
-        <div class="form-group"><label>Tech Stack (comma-separated)</label><input type="text" value="${(p.keywords || []).join(', ')}" oninput="updateProjectKeywords(${idx}, this.value)"></div>
-        <div class="form-group"><label>Dates</label><input type="text" value="${p.start_date || ""}" oninput="updateProject(${idx}, 'start_date', this.value)"></div>
-        <div class="form-group"><label>Live URL</label><input type="url" value="${p.url || ""}" oninput="updateProject(${idx}, 'url', this.value)"></div>
+        <div class="form-group"><label>Project Name</label><input type="text" value="${esc(p.name)}" oninput="updateProject(${idx}, 'name', this.value)"></div>
+        <div class="form-group"><label>Tech Stack (comma-separated)</label><input type="text" value="${esc((p.keywords || []).join(', '))}" oninput="updateProjectKeywords(${idx}, this.value)"></div>
+        <div class="form-group"><label>Dates</label><input type="text" value="${esc(p.start_date)}" oninput="updateProject(${idx}, 'start_date', this.value)"></div>
+        <div class="form-group"><label>Live URL</label><input type="url" value="${esc(p.url)}" oninput="updateProject(${idx}, 'url', this.value)"></div>
       </div>
       <div class="bullets-box">
         ${(p.highlights || []).map((h, hIdx) => `
           <div class="bullet-row">
-            <textarea rows="2" oninput="updateProjectBullet(${idx}, ${hIdx}, this.value)">${h}</textarea>
+            <textarea rows="2" oninput="updateProjectBullet(${idx}, ${hIdx}, this.value)">${esc(h)}</textarea>
             <button class="btn-del" onclick="deleteProjectBullet(${idx}, ${hIdx})">✕</button>
           </div>
         `).join("")}
@@ -731,12 +756,12 @@ function renderSkillList() {
     box.className = "item-box";
     box.innerHTML = `
       <div class="item-box-header">
-        <span class="item-box-title">${s.name || "Category"}</span>
+        <span class="item-box-title">${esc(s.name) || "Category"}</span>
         <button class="btn-del" onclick="deleteSkill(${idx})">✕</button>
       </div>
       <div class="form-grid">
-        <div class="form-group"><label>Category Name</label><input type="text" value="${s.name || ""}" oninput="updateSkill(${idx}, 'name', this.value)"></div>
-        <div class="form-group"><label>Skills (comma-separated)</label><input type="text" value="${(s.keywords || []).join(', ')}" oninput="updateSkillKeywords(${idx}, this.value)"></div>
+        <div class="form-group"><label>Category Name</label><input type="text" value="${esc(s.name)}" oninput="updateSkill(${idx}, 'name', this.value)"></div>
+        <div class="form-group"><label>Skills (comma-separated)</label><input type="text" value="${esc((s.keywords || []).join(', '))}" oninput="updateSkillKeywords(${idx}, this.value)"></div>
       </div>
     `;
     container.appendChild(box);
@@ -752,14 +777,14 @@ function renderCertList() {
     box.className = "item-box";
     box.innerHTML = `
       <div class="item-box-header">
-        <span class="item-box-title">${c.name || "Certificate"}</span>
+        <span class="item-box-title">${esc(c.name) || "Certificate"}</span>
         <button class="btn-del" onclick="deleteCert(${idx})">✕</button>
       </div>
       <div class="form-grid">
-        <div class="form-group"><label>Certification Name</label><input type="text" value="${c.name || ""}" oninput="updateCert(${idx}, 'name', this.value)"></div>
-        <div class="form-group"><label>Issuer / Authority</label><input type="text" value="${c.issuer || ""}" oninput="updateCert(${idx}, 'issuer', this.value)"></div>
-        <div class="form-group"><label>Date</label><input type="text" value="${c.date || ""}" oninput="updateCert(${idx}, 'date', this.value)"></div>
-        <div class="form-group"><label>Credential URL</label><input type="url" value="${c.url || ""}" oninput="updateCert(${idx}, 'url', this.value)"></div>
+        <div class="form-group"><label>Certification Name</label><input type="text" value="${esc(c.name)}" oninput="updateCert(${idx}, 'name', this.value)"></div>
+        <div class="form-group"><label>Issuer / Authority</label><input type="text" value="${esc(c.issuer)}" oninput="updateCert(${idx}, 'issuer', this.value)"></div>
+        <div class="form-group"><label>Date</label><input type="text" value="${esc(c.date)}" oninput="updateCert(${idx}, 'date', this.value)"></div>
+        <div class="form-group"><label>Credential URL</label><input type="url" value="${esc(c.url)}" oninput="updateCert(${idx}, 'url', this.value)"></div>
       </div>
     `;
     container.appendChild(box);
@@ -775,14 +800,14 @@ function renderAwardList() {
     box.className = "item-box";
     box.innerHTML = `
       <div class="item-box-header">
-        <span class="item-box-title">${a.title || "Honor / Award"}</span>
+        <span class="item-box-title">${esc(a.title) || "Honor / Award"}</span>
         <button class="btn-del" onclick="deleteAward(${idx})">✕</button>
       </div>
       <div class="form-grid">
-        <div class="form-group"><label>Award Title</label><input type="text" value="${a.title || ""}" oninput="updateAward(${idx}, 'title', this.value)"></div>
-        <div class="form-group"><label>Awarder / Organization</label><input type="text" value="${a.awarder || ""}" oninput="updateAward(${idx}, 'awarder', this.value)"></div>
-        <div class="form-group"><label>Date</label><input type="text" value="${a.date || ""}" oninput="updateAward(${idx}, 'date', this.value)"></div>
-        <div class="form-group"><label>Summary / Details</label><input type="text" value="${a.summary || ""}" oninput="updateAward(${idx}, 'summary', this.value)"></div>
+        <div class="form-group"><label>Award Title</label><input type="text" value="${esc(a.title)}" oninput="updateAward(${idx}, 'title', this.value)"></div>
+        <div class="form-group"><label>Awarder / Organization</label><input type="text" value="${esc(a.awarder)}" oninput="updateAward(${idx}, 'awarder', this.value)"></div>
+        <div class="form-group"><label>Date</label><input type="text" value="${esc(a.date)}" oninput="updateAward(${idx}, 'date', this.value)"></div>
+        <div class="form-group"><label>Summary / Details</label><input type="text" value="${esc(a.summary)}" oninput="updateAward(${idx}, 'summary', this.value)"></div>
       </div>
     `;
     container.appendChild(box);
@@ -798,13 +823,13 @@ function renderPubList() {
     box.className = "item-box";
     box.innerHTML = `
       <div class="item-box-header">
-        <span class="item-box-title">${pub.name || "Publication"}</span>
+        <span class="item-box-title">${esc(pub.name) || "Publication"}</span>
         <button class="btn-del" onclick="deletePub(${idx})">✕</button>
       </div>
       <div class="form-grid">
-        <div class="form-group full-width"><label>Publication Title / Citation</label><input type="text" value="${pub.name || ""}" oninput="updatePub(${idx}, 'name', this.value)"></div>
-        <div class="form-group"><label>Publisher / Conference</label><input type="text" value="${pub.publisher || ""}" oninput="updatePub(${idx}, 'publisher', this.value)"></div>
-        <div class="form-group"><label>Release Date</label><input type="text" value="${pub.release_date || ""}" oninput="updatePub(${idx}, 'release_date', this.value)"></div>
+        <div class="form-group full-width"><label>Publication Title / Citation</label><input type="text" value="${esc(pub.name)}" oninput="updatePub(${idx}, 'name', this.value)"></div>
+        <div class="form-group"><label>Publisher / Conference</label><input type="text" value="${esc(pub.publisher)}" oninput="updatePub(${idx}, 'publisher', this.value)"></div>
+        <div class="form-group"><label>Release Date</label><input type="text" value="${esc(pub.release_date)}" oninput="updatePub(${idx}, 'release_date', this.value)"></div>
       </div>
     `;
     container.appendChild(box);
@@ -820,12 +845,12 @@ function renderLangList() {
     box.className = "item-box";
     box.innerHTML = `
       <div class="item-box-header">
-        <span class="item-box-title">${l.language || "Language"}</span>
+        <span class="item-box-title">${esc(l.language) || "Language"}</span>
         <button class="btn-del" onclick="deleteLang(${idx})">✕</button>
       </div>
       <div class="form-grid">
-        <div class="form-group"><label>Language</label><input type="text" value="${l.language || ""}" oninput="updateLang(${idx}, 'language', this.value)"></div>
-        <div class="form-group"><label>Fluency / Proficiency</label><input type="text" value="${l.fluency || ""}" oninput="updateLang(${idx}, 'fluency', this.value)"></div>
+        <div class="form-group"><label>Language</label><input type="text" value="${esc(l.language)}" oninput="updateLang(${idx}, 'language', this.value)"></div>
+        <div class="form-group"><label>Fluency / Proficiency</label><input type="text" value="${esc(l.fluency)}" oninput="updateLang(${idx}, 'fluency', this.value)"></div>
       </div>
     `;
     container.appendChild(box);
@@ -886,23 +911,23 @@ function renderPreview() {
 
   const b = currentResume.basics || {};
   const contactParts = [];
-  if (b.phone) contactParts.push(`<span>${b.phone}</span>`);
-  if (b.email) contactParts.push(`<a href="mailto:${b.email}">${b.email}</a>`);
-  if (b.location?.city) contactParts.push(`<span>${b.location.city}</span>`);
-  if (b.url) contactParts.push(`<a href="${b.url}" target="_blank">${b.url.replace(/^https?:\/\//, '')}</a>`);
+  if (b.phone) contactParts.push(`<span>${esc(b.phone)}</span>`);
+  if (b.email) contactParts.push(`<a href="mailto:${esc(b.email)}">${esc(b.email)}</a>`);
+  if (b.location?.city) contactParts.push(`<span>${esc(b.location.city)}</span>`);
+  if (b.url) contactParts.push(`<a href="${safeHref(b.url)}" target="_blank" rel="noopener">${esc(b.url.replace(/^https?:\/\//, ''))}</a>`);
   (b.profiles || []).forEach(p => {
-    contactParts.push(`<a href="${p.url}" target="_blank">${p.url.replace(/^https?:\/\//, '')}</a>`);
+    contactParts.push(`<a href="${safeHref(p.url)}" target="_blank" rel="noopener">${esc((p.url || "").replace(/^https?:\/\//, ''))}</a>`);
   });
 
   const rawName = (b.name || "Candidate Name").replace(/[{}]/g, '').trim();
-  let nameDisplay = rawName;
+  let nameDisplay = esc(rawName);
   if (currentTemplate === "harvard" || currentTemplate === "quant") {
-    nameDisplay = rawName.toUpperCase();
+    nameDisplay = esc(rawName.toUpperCase());
   } else if (currentTemplate === "awesome") {
     const parts = rawName.split(" ");
     const first = parts[0] || "";
     const last = parts.slice(1).join(" ");
-    nameDisplay = `<span class="first">${first}</span> <span class="last">${last}</span>`;
+    nameDisplay = `<span class="first">${esc(first)}</span> <span class="last">${esc(last)}</span>`;
   }
 
   const divider = (currentTemplate === "harvard" || currentTemplate === "minimalist" || currentTemplate === "awesome" || currentTemplate === "academic") ? " &middot; " : " | ";
@@ -921,17 +946,17 @@ function renderPreview() {
       const dates = e.end_date ? `${e.start_date} – ${e.end_date}` : e.start_date;
       html += `
         <div class="entry-row">
-          <div class="entry-title">${e.institution}</div>
-          <div class="entry-date">${dates || ""}</div>
+          <div class="entry-title">${esc(e.institution)}</div>
+          <div class="entry-date">${esc(dates)}</div>
         </div>
         <div class="entry-row">
-          <div class="entry-subtitle">${e.study_type || ""}</div>
-          <div class="entry-location">${e.area || ""}</div>
+          <div class="entry-subtitle">${esc(e.study_type)}</div>
+          <div class="entry-location">${esc(e.area)}</div>
         </div>
       `;
       if (e.highlights?.length) {
         html += `<ul class="entry-bullets">`;
-        e.highlights.forEach(h => html += `<li>${h}</li>`);
+        e.highlights.forEach(h => html += `<li>${esc(h)}</li>`);
         html += `</ul>`;
       }
     });
@@ -944,17 +969,17 @@ function renderPreview() {
       const dates = w.end_date ? `${w.start_date} – ${w.end_date}` : w.start_date;
       html += `
         <div class="entry-row">
-          <div class="entry-title">${w.position}</div>
-          <div class="entry-date">${dates || ""}</div>
+          <div class="entry-title">${esc(w.position)}</div>
+          <div class="entry-date">${esc(dates)}</div>
         </div>
         <div class="entry-row">
-          <div class="entry-subtitle">${w.name}</div>
-          <div class="entry-location">${w.location || ""}</div>
+          <div class="entry-subtitle">${esc(w.name)}</div>
+          <div class="entry-location">${esc(w.location)}</div>
         </div>
       `;
       if (w.highlights?.length) {
         html += `<ul class="entry-bullets">`;
-        w.highlights.forEach(h => html += `<li>${h}</li>`);
+        w.highlights.forEach(h => html += `<li>${esc(h)}</li>`);
         html += `</ul>`;
       }
     });
@@ -966,13 +991,13 @@ function renderPreview() {
     currentResume.open_source.forEach(os => {
       html += `
         <div class="entry-row">
-          <div class="entry-title">${os.project}</div>
-          <div class="entry-subtitle">${os.role || ""}</div>
+          <div class="entry-title">${esc(os.project)}</div>
+          <div class="entry-subtitle">${esc(os.role)}</div>
         </div>
       `;
       if (os.highlights?.length) {
         html += `<ul class="entry-bullets">`;
-        os.highlights.forEach(h => html += `<li>${h}</li>`);
+        os.highlights.forEach(h => html += `<li>${esc(h)}</li>`);
         html += `</ul>`;
       }
     });
@@ -982,16 +1007,16 @@ function renderPreview() {
   if (currentResume.projects?.length) {
     html += `<div class="section-header">Projects</div>`;
     currentResume.projects.forEach(p => {
-      const techStr = p.keywords?.length ? ` | <em>${p.keywords.join(", ")}</em>` : "";
+      const techStr = p.keywords?.length ? ` | <em>${esc(p.keywords.join(", "))}</em>` : "";
       html += `
         <div class="entry-row">
-          <div class="entry-title">${p.name}${techStr}</div>
-          <div class="entry-date">${p.start_date || ""}</div>
+          <div class="entry-title">${esc(p.name)}${techStr}</div>
+          <div class="entry-date">${esc(p.start_date)}</div>
         </div>
       `;
       if (p.highlights?.length) {
         html += `<ul class="entry-bullets">`;
-        p.highlights.forEach(h => html += `<li>${h}</li>`);
+        p.highlights.forEach(h => html += `<li>${esc(h)}</li>`);
         html += `</ul>`;
       }
     });
@@ -1003,7 +1028,7 @@ function renderPreview() {
     currentResume.skills.forEach(s => {
       html += `
         <div class="skill-row">
-          <span class="skill-category">${s.name}:</span> ${(s.keywords || []).join(", ")}
+          <span class="skill-category">${esc(s.name)}:</span> ${esc((s.keywords || []).join(", "))}
         </div>
       `;
     });
@@ -1013,11 +1038,11 @@ function renderPreview() {
   if (currentResume.certificates?.length) {
     html += `<div class="section-header">Certifications</div>`;
     currentResume.certificates.forEach(c => {
-      const issuerStr = c.issuer ? ` - ${c.issuer}` : "";
-      const dateStr = c.date ? ` (${c.date})` : "";
+      const issuerStr = c.issuer ? ` - ${esc(c.issuer)}` : "";
+      const dateStr = c.date ? ` (${esc(c.date)})` : "";
       html += `
         <div class="skill-row">
-          <span class="skill-category">${c.name}</span>${issuerStr}${dateStr}
+          <span class="skill-category">${esc(c.name)}</span>${issuerStr}${dateStr}
         </div>
       `;
     });
@@ -1027,11 +1052,11 @@ function renderPreview() {
   if (currentResume.awards?.length) {
     html += `<div class="section-header">Honors & Awards</div>`;
     currentResume.awards.forEach(a => {
-      const awarderStr = a.awarder ? ` - ${a.awarder}` : "";
-      const dateStr = a.date ? ` (${a.date})` : "";
+      const awarderStr = a.awarder ? ` - ${esc(a.awarder)}` : "";
+      const dateStr = a.date ? ` (${esc(a.date)})` : "";
       html += `
         <div class="skill-row">
-          <span class="skill-category">${a.title}</span>${awarderStr}${dateStr}
+          <span class="skill-category">${esc(a.title)}</span>${awarderStr}${dateStr}
         </div>
       `;
     });
@@ -1042,7 +1067,7 @@ function renderPreview() {
     html += `<div class="section-header">Publications</div>`;
     currentResume.publications.forEach(pub => {
       html += `
-        <div class="skill-row">${pub.name}</div>
+        <div class="skill-row">${esc(pub.name)}</div>
       `;
     });
   }
@@ -1050,7 +1075,7 @@ function renderPreview() {
   // Languages
   if (currentResume.languages?.length) {
     html += `<div class="section-header">Languages</div>`;
-    const langStrs = currentResume.languages.map(l => l.fluency ? `${l.language} (${l.fluency})` : l.language);
+    const langStrs = currentResume.languages.map(l => l.fluency ? `${esc(l.language)} (${esc(l.fluency)})` : esc(l.language));
     html += `
       <div class="skill-row">${langStrs.join(", ")}</div>
     `;
@@ -1092,7 +1117,7 @@ async function syncFormToLatex() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ resume: currentResume })
     });
-    const data = await resp.json();
+    const data = await parseJsonSafe(resp);
     if (data.latex) {
       document.getElementById("latex-editor").value = data.latex;
     }
@@ -1111,14 +1136,14 @@ function renderAudit(audit) {
   document.getElementById("ats-page-status").textContent = `Page Budget: ${audit.page_budget_percent}% (${audit.page_status})`;
 
   const strengthsList = document.getElementById("ats-strengths");
-  strengthsList.innerHTML = audit.strengths.map(s => `<li>${s}</li>`).join("");
+  strengthsList.innerHTML = audit.strengths.map(s => `<li>${esc(s)}</li>`).join("");
 
   const suggList = document.getElementById("ats-suggestions");
-  suggList.innerHTML = audit.suggestions.map(s => `<li>${s}</li>`).join("");
+  suggList.innerHTML = audit.suggestions.map(s => `<li>${esc(s)}</li>`).join("");
 
   const tagCloud = document.getElementById("ats-keywords-matched");
   if (audit.matched_keywords?.length) {
-    tagCloud.innerHTML = audit.matched_keywords.map(k => `<span class="tag-badge">${k}</span>`).join("");
+    tagCloud.innerHTML = audit.matched_keywords.map(k => `<span class="tag-badge">${esc(k)}</span>`).join("");
   } else {
     tagCloud.innerHTML = "<span style='font-size:11px; color:#94a3b8;'>Paste a job description above to match keywords.</span>";
   }

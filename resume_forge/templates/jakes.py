@@ -241,6 +241,7 @@ class JakesTemplate(BaseTemplate):
         margin_in: float = 0.4
     ) -> str:
         esc = self.escape_html
+        safe_url = self.safe_url
         b = data.basics
         safe_name = self.clean_name(b.name)
 
@@ -248,14 +249,14 @@ class JakesTemplate(BaseTemplate):
         if b.phone:
             contact_html.append(f"<span>{esc(b.phone)}</span>")
         if b.email:
-            contact_html.append(f'<a href="mailto:{b.email}">{esc(b.email)}</a>')
+            contact_html.append(f'<a href="mailto:{esc(b.email)}">{esc(b.email)}</a>')
         if b.location.city:
             contact_html.append(f"<span>{esc(b.location.city)}</span>")
         if b.url:
-            contact_html.append(f'<a href="{b.url}" target="_blank">{esc(self.clean_url(b.url))}</a>')
+            contact_html.append(f'<a href="{safe_url(b.url)}" target="_blank">{esc(self.clean_url(b.url))}</a>')
         for p in b.profiles:
             clean_u = self.clean_url(p.url)
-            contact_html.append(f'<a href="{p.url}" target="_blank">{esc(clean_u)}</a>')
+            contact_html.append(f'<a href="{safe_url(p.url)}" target="_blank">{esc(clean_u)}</a>')
 
         contact_line = " | ".join(contact_html)
 
@@ -442,7 +443,7 @@ class JakesTemplate(BaseTemplate):
 """
             for p in data.projects:
                 tech_str = f" | <em>{esc(', '.join(p.keywords))}</em>" if p.keywords else ""
-                url_str = f' <a href="{p.url}" target="_blank" style="color: #0b57d0; text-decoration: none;">[Link]</a>' if p.url else ""
+                url_str = f' <a href="{safe_url(p.url)}" target="_blank" style="color: #0b57d0; text-decoration: none;">[Link]</a>' if p.url else ""
                 dates = f"{esc(p.start_date)} – {esc(p.end_date)}" if p.end_date else esc(p.start_date)
                 html += f"""
     <div class="item-header">

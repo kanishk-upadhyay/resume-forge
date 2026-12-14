@@ -149,7 +149,11 @@ class CernTemplate(BaseTemplate):
             tex.append(r"\section{Open-Source Contributions}")
             tex.append(r"\resumeSubHeadingListStart")
             for os_item in data.open_source:
-                tex.append(rf"  \resumeSubheading{{{esc(os_item.project)}}}{{}}{{{esc(os_item.role)}}}{{}}")
+                project_label = esc(os_item.project)
+                if getattr(os_item, "pr_url", ""):
+                    ref = esc(os_item.pr_ref or "PR")
+                    project_label += rf" \href{{{os_item.pr_url}}}{{[\textsc{{{ref}}}]}}"
+                tex.append(rf"  \resumeSubheading{{{project_label}}}{{}}{{{esc(os_item.role)}}}{{}}")
                 if os_item.highlights:
                     tex.append(r"  \resumeItemListStart")
                     for h in os_item.highlights:
@@ -238,6 +242,7 @@ class CernTemplate(BaseTemplate):
         margin_in: float = 0.4
     ) -> str:
         esc = self.escape_html
+        safe_url = self.safe_url
         b = data.basics
         safe_name = self.clean_name(b.name)
 
@@ -245,16 +250,16 @@ class CernTemplate(BaseTemplate):
         if b.phone:
             contact_html.append(f"<span>{esc(b.phone)}</span>")
         if b.email:
-            contact_html.append(f'<a href="mailto:{b.email}">{esc(b.email)}</a>')
+            contact_html.append(f'<a href="mailto:{esc(b.email)}">{esc(b.email)}</a>')
         if b.location.city:
             contact_html.append(f"<span>{esc(b.location.city)}</span>")
         if b.url:
-            contact_html.append(f'<a href="{b.url}" target="_blank">{esc(self.clean_url(b.url))}</a>')
+            contact_html.append(f'<a href="{safe_url(b.url)}" target="_blank">{esc(self.clean_url(b.url))}</a>')
         for p in b.profiles:
             p_url = self.get_profile_url(p)
             clean_u = self.clean_url(p_url) if p_url else (p.username or "")
             if p_url:
-                contact_html.append(f'<a href="{p_url}" target="_blank">{esc(p.network)}: {esc(clean_u)}</a>')
+                contact_html.append(f'<a href="{safe_url(p_url)}" target="_blank">{esc(p.network)}: {esc(clean_u)}</a>')
             elif clean_u:
                 contact_html.append(f'<span>{esc(p.network)}: {esc(clean_u)}</span>')
 
@@ -432,9 +437,13 @@ class CernTemplate(BaseTemplate):
 """
             for os_item in data.open_source:
                 role_str = f" ({esc(os_item.role)})" if os_item.role else ""
+                pr_str = ""
+                if getattr(os_item, "pr_url", ""):
+                    ref = esc(os_item.pr_ref or "PR")
+                    pr_str = f' <a href="{self.safe_url(os_item.pr_url)}">[{ref}]</a>'
                 html += f"""
     <div class="item-header">
-      <div class="item-title">{esc(os_item.project)}{role_str}</div>
+      <div class="item-title">{esc(os_item.project)}{role_str}{pr_str}</div>
     </div>
 """
                 if os_item.highlights:
@@ -451,7 +460,7 @@ class CernTemplate(BaseTemplate):
 """
             for p in data.projects:
                 tech_str = f" | <em>{esc(', '.join(p.keywords))}</em>" if p.keywords else ""
-                url_str = f' <a href="{p.url}" target="_blank" style="color: #0d47a1; text-decoration: none;">[Link]</a>' if p.url else ""
+                url_str = f' <a href="{safe_url(p.url)}" target="_blank" style="color: #0d47a1; text-decoration: none;">[Link]</a>' if p.url else ""
                 dates = f"{esc(p.start_date)} – {esc(p.end_date)}" if p.end_date else esc(p.start_date)
                 html += f"""
     <div class="item-header">

@@ -138,7 +138,8 @@ def cmd_compile(args):
             print(f"✓ PDF compiled successfully via Tectonic: {out_file}")
             return
 
-    # Default robust engine: In-house headless Chrome
+    # Default robust engine: In-house headless Chrome (or Typst if selected/fallback)
+    backend = "typst" if args.method == "typst" else "auto"
     success = compiler.compile_resume(
         data=resume_data,
         output_pdf_path=out_file,
@@ -146,7 +147,8 @@ def cmd_compile(args):
         font_size_pt=args.font_size,
         line_height=args.line_height,
         margin_in=args.margin,
-        auto_fit=not getattr(args, "no_auto_fit", False)
+        auto_fit=not getattr(args, "no_auto_fit", False),
+        backend=backend,
     )
 
     if success:
@@ -156,8 +158,51 @@ def cmd_compile(args):
         else:
             print(f"✓ PDF compiled successfully ({pages} pages): {out_file}")
     else:
-        print(f"✗ Failed to compile PDF. Ensure Google Chrome is installed.", file=sys.stderr)
+        print(f"✗ Failed to compile PDF. Ensure Google Chrome or Typst is installed.", file=sys.stderr)
         sys.exit(1)
+
+    if getattr(args, "watch", False):
+        import time
+        src_path = Path(args.input)
+        last_mtime = src_path.stat().st_mtime if src_path.exists() else 0.0
+        print(f"👀 Watching '{src_path}' for changes (Ctrl+C to stop)...")
+        try:
+            while True:
+                time.sleep(0.5)
+                if not src_path.exists():
+                    continue
+                mtime = src_path.stat().st_mtime
+                if mtime != last_mtime:
+                    last_mtime = mtime
+                    try:
+                        updated = load_resume(str(src_path))
+                        ok = compiler.compile_resume(
+                            data=updated,
+                            output_pdf_path=out_file,
+                            template=template,
+                            font_size_pt=args.font_size,
+                            line_height=args.line_height,
+                            margin_in=args.margin,
+                            auto_fit=not getattr(args, "no_auto_fit", False),
+                            backend=backend,
+                        )
+                        print(f"{'✓ Recompiled' if ok else '✗ Compile failed'}: {out_file}")
+                    except Exception as exc:
+                        print(f"✗ Watch compile error: {exc}", file=sys.stderr)
+        except KeyboardInterrupt:
+            print("\nStopped watching.")
+
+
+def cmd_schema(args):
+    """Exports JSON Schema Draft 2020-12 for ResumeData."""
+    schema_text = json.dumps(ResumeData.json_schema(), indent=2)
+    if getattr(args, "out", None):
+        out_path = Path(args.out)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(schema_text + "\n", encoding="utf-8")
+        print(f"✓ Exported ResumeData JSON Schema to {out_path}")
+    else:
+        print(schema_text)
 
 
 def cmd_export(args):
@@ -242,8 +287,16 @@ def cmd_audit(args):
 
     if report['matched_keywords']:
         print(f"\n[✓] Matched JD Keywords: {', '.join(report['matched_keywords'])}")
-    if report['missing_keywords']:
+    if report.get('unverified_matched_keywords'):
+        print(f"[~] Skills-Only (No Bullet Proof): {', '.join(report['unverified_matched_keywords'])}")
+    if report.get('required_missing'):
+        print(f"[!] Required Missing: {', '.join(report['required_missing'])}")
+    if report.get('preferred_missing'):
+        print(f"[?] Preferred Missing: {', '.join(report['preferred_missing'])}")
+    elif report['missing_keywords']:
         print(f"[?] Missing Target Keywords: {', '.join(report['missing_keywords'])}")
+    if report.get('cliches_detected'):
+        print(f"[!] AI Clichés Detected: {', '.join(report['cliches_detected'])}")
 
     print("=" * 55 + "\n")
 
@@ -487,7 +540,13 @@ def cmd_diff(args):
     """Computes a structural AST-level diff between two resumes."""
     r1 = load_resume(args.v1)
     r2 = load_resume(args.v2)
-    diff_res = ResumeDiffEngine.diff(r1, r2)
+    jd_text = ""
+    if getattr(args, "jd", None):
+        try:
+            jd_text = fetch_job_description(args.jd)
+        except Exception:
+            jd_text = args.jd
+    diff_res = ResumeDiffEngine.diff(r1, r2, job_description=jd_text)
 
     if getattr(args, "json", False):
         print(json.dumps(diff_res.to_dict(), indent=2, ensure_ascii=False))
@@ -876,12 +935,18 @@ def main():
     p_compile.add_argument("-f", "--format", choices=["pdf", "png", "webp", "jpg", "jpeg"], default="pdf", help="Output file format (default: pdf)")
     p_compile.add_argument("--dpi", type=int, default=300, help="DPI resolution for image screenshot rendering (default: 300)")
     p_compile.add_argument("--all-templates", action="store_true", help="Compile across every registered template into destination folder")
-    p_compile.add_argument("--method", choices=["auto", "chrome", "tectonic"], default="auto", help="Compiler engine")
+    p_compile.add_argument("--method", choices=["auto", "chrome", "tectonic", "typst"], default="auto", help="Compiler engine")
     p_compile.add_argument("--font-size", type=float, default=None, help="Base font size in pt (default: template default)")
     p_compile.add_argument("--line-height", type=float, default=None, help="Line height multiplier (default: template default)")
     p_compile.add_argument("--margin", type=float, default=None, help="Page margin in inches (default: template default)")
     p_compile.add_argument("--no-auto-fit", action="store_true", help="Disable automatic single-page font/margin compression")
+    p_compile.add_argument("--watch", action="store_true", help="Watch input file and recompile automatically on save")
     p_compile.set_defaults(func=cmd_compile)
+
+    # schema
+    p_schema = subparsers.add_parser("schema", help="Export JSON Schema for ResumeData editor autocomplete & validation")
+    p_schema.add_argument("-o", "--out", help="Output JSON Schema file path (stdout if omitted)")
+    p_schema.set_defaults(func=cmd_schema)
 
     # export
     p_export = subparsers.add_parser("export", help="Convert resume between formats (tex, json, html, md)")
@@ -902,6 +967,7 @@ def main():
     p_diff = subparsers.add_parser("diff", help="Compute structural AST diff between two resumes")
     p_diff.add_argument("v1", help="First resume file path (.tex or .json)")
     p_diff.add_argument("v2", help="Second resume file path (.tex or .json)")
+    p_diff.add_argument("--jd", "--jd-url", dest="jd", help="Optional target JD text, file path, or URL for calibrated score delta")
     p_diff.add_argument("--json", action="store_true", help="Output machine-readable JSON diff")
     p_diff.add_argument("--no-color", action="store_true", help="Disable ANSI terminal colors")
     p_diff.set_defaults(func=cmd_diff)

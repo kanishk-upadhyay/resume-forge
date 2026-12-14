@@ -155,6 +155,26 @@ class TestLedgerOperations(DaemonTestBase):
         self.assertEqual(row["status"], "APPLIED")
         self.assertEqual(row["date_applied"], "2026-11-01")
 
+    def test_upsert_persists_deadline(self):
+        self.ledger.upsert_application(
+            app_id="ashby_1",
+            company="Human Computer Lab",
+            role="Software/ML Engineering Intern",
+            url="https://jobs.ashbyhq.com/human-computer-lab/7d13ae27",
+            status="DISCOVERED",
+            deadline="2026-10-15",
+        )
+        self.assertEqual(self.ledger.get_application("ashby_1")["deadline"], "2026-10-15")
+        # Re-discovery without a deadline must not erase the known deadline.
+        self.ledger.upsert_application(
+            app_id="ashby_1",
+            company="Human Computer Lab",
+            role="Software/ML Engineering Intern",
+            url="https://jobs.ashbyhq.com/human-computer-lab/7d13ae27",
+            status="DISCOVERED",
+        )
+        self.assertEqual(self.ledger.get_application("ashby_1")["deadline"], "2026-10-15")
+
     def test_set_deadline_and_custom_keywords(self):
         self.ledger.upsert_application(
             app_id="rb_1",
@@ -576,6 +596,503 @@ class TestTelegramBridgeAndScout(DaemonTestBase):
         self.assertIn("base_resume.tex", joined)
         for artifact in ("config.json", "telegram_config.json", "applications.db", "inbox_feed.json", "github_highlights.json", "thunderbird_state.json", "daemon.log", ".env"):
             self.assertIn(artifact, joined)
+
+    def test_github_scanner_detects_frameworks_from_package_json(self):
+        import github_scanner
+
+        class _ManifestResponse:
+            def __init__(self, payload):
+                self.payload = payload
+
+            def read(self):
+                return json.dumps(self.payload).encode("utf-8")
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        manifest = {
+            "dependencies": {"next": "15.2.4", "tailwindcss": "^4.1.18"},
+            "devDependencies": {"typescript": "^5"},
+        }
+
+        with patch.object(github_scanner.urllib.request, "urlopen", return_value=_ManifestResponse(manifest)):
+            topics = github_scanner.fetch_repo_package_topics("finance-gaze", username="alex")
+
+        self.assertIn("tailwindcss", topics)
+        self.assertIn("nextjs", topics)
+
+    def test_github_scanner_pagination_and_fork_pr_detection(self):
+        import github_scanner
+
+        class _FakeResp:
+            def __init__(self, payload):
+                self._data = json.dumps(payload).encode("utf-8")
+
+            def read(self):
+                return self._data
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        page1 = [{"name": f"repo-{i}"} for i in range(100)]
+        page2 = [{"name": "repo-100"}, {"name": "repo-101"}]
+
+        def fake_urlopen(req, timeout=10):
+            url = req.full_url if hasattr(req, "full_url") else str(req)
+            if url.endswith("page=1"):
+                return _FakeResp(page1)
+            if url.endswith("page=2"):
+                return _FakeResp(page2)
+            if "/repos/alex/fork-merged" in url:
+                return _FakeResp({"parent": {"full_name": "org/upstream", "html_url": "https://github.com/org/upstream", "stargazers_count": 420}})
+            if "repo%3Aorg/upstream" in url or "repo%3Aorg%2Fupstream" in url:
+                return _FakeResp({"items": [{"number": 12, "title": "Fix bug", "state": "closed", "pull_request": {"merged_at": "2026-01-01T00:00:00Z"}, "html_url": "https://github.com/org/upstream/pull/12"}]})
+            if "/repos/alex/fork-none" in url:
+                return _FakeResp({"parent": {"full_name": "org/other", "html_url": "https://github.com/org/other", "stargazers_count": 10}})
+            if "repo%3Aorg/other" in url or "repo%3Aorg%2Fother" in url:
+                return _FakeResp({"items": []})
+            raise AssertionError(f"Unexpected URL: {url}")
+
+        with patch.object(github_scanner, "_resolve_github_token", return_value=""), \
+             patch.object(github_scanner.urllib.request, "urlopen", side_effect=fake_urlopen):
+            repos = github_scanner.fetch_user_repos(fetch_all=True, username="alex")
+            self.assertEqual(len(repos), 102)
+
+            merged_info = github_scanner.inspect_fork_contributions("alex", "fork-merged")
+            self.assertEqual(merged_info["pr_status"], "merged")
+            self.assertTrue(merged_info["has_upstream_pr"])
+            self.assertEqual(merged_info["upstream_stars"], 420)
+            self.assertEqual(merged_info["prs"][0]["number"], 12)
+
+            none_info = github_scanner.inspect_fork_contributions("alex", "fork-none")
+            self.assertEqual(none_info["pr_status"], "none")
+            self.assertFalse(none_info["has_upstream_pr"])
+
+    def test_tracker_repo_preferences_ranking_ignore_and_fork_filtering(self):
+        from resume_forge.core.schema import ResumeData, Basics
+
+        cache_path = self.tmp_path / "github_highlights.json"
+        cache_path.write_text(json.dumps({
+            "last_scanned": "2026-12-06T00:00:00",
+            "projects": [
+                {"repo": "valkyrie-rv32i-core", "is_original": True, "category": "low_priority_ai", "topics": ["systems"], "ats_bullets": ["RISC-V core"], "url": "https://github.com/a/v"},
+                {"repo": "alpha-systems", "is_original": True, "category": "systems_software", "topics": ["c++"], "ats_bullets": ["Low latency daemon"], "url": "https://github.com/a/alpha"},
+                {"repo": "beta-systems", "is_original": True, "category": "systems_software", "topics": ["c++"], "ats_bullets": ["Other daemon"], "url": "https://github.com/a/beta"},
+                {"repo": "fork-merged", "is_original": False, "has_upstream_pr": True, "pr_status": "merged", "category": "systems_software", "topics": ["c++"], "ats_bullets": ["Upstream PR merged"], "url": "https://github.com/a/fm"},
+                {"repo": "fork-unsubmitted", "is_original": False, "has_upstream_pr": False, "pr_status": "none", "category": "systems_software", "topics": ["c++"], "ats_bullets": ["Unsubmitted fork"], "url": "https://github.com/a/fu"},
+            ]
+        }), encoding="utf-8")
+
+        with patch.object(self.tracker, "GITHUB_CACHE_FILE", cache_path):
+            updated = self.tracker._save_repo_preferences({
+                "repo": "alpha-systems",
+                "importance": 100,
+                "ignored": False,
+            })
+            self.assertEqual(updated["ranks"]["alpha-systems"], 100)
+
+            updated = self.tracker._save_repo_preferences({
+                "repo": "valkyrie-rv32i-core",
+                "ignored": True,
+            })
+            self.assertIn("valkyrie-rv32i-core", updated["ignored"])
+
+            updated = self.tracker._save_repo_preferences({
+                "repo": "beta-systems",
+                "importance": 20,
+            })
+            self.assertEqual(updated["ranks"]["beta-systems"], 20)
+
+            base = ResumeData(basics=Basics(name="Alex Morgan", email="alex@example.com"))
+            tailored = self.tracker._build_tailored_resume_data(
+                base,
+                "C++ Systems Software Engineer",
+                {"company": "Example", "role": "Systems Intern"},
+            )
+            proj_names = [p.name for p in tailored.projects]
+            self.assertNotIn("valkyrie-rv32i-core", proj_names)
+            self.assertEqual(proj_names[0], "alpha-systems")
+            oss_names = [o.project for o in tailored.open_source]
+            self.assertIn("fork-merged", oss_names)
+            self.assertNotIn("fork-unsubmitted", oss_names)
+
+    def test_importance_changes_project_selection_for_same_job_context(self):
+        """Pinned versus low-ranked originals must actually change ATS evidence."""
+        from resume_forge.core.schema import ResumeData, Basics
+
+        cache_path = self.tmp_path / "github_importance.json"
+        cache_path.write_text(json.dumps({
+            "projects": [
+                {
+                    "repo": "PinnedWeb",
+                    "is_original": True,
+                    "importance": 100,
+                    "category": "fullstack_ai",
+                    "topics": ["react", "typescript", "fastapi"],
+                    "ats_bullets": ["Built a React TypeScript web application."],
+                },
+                {
+                    "repo": "LowWeb",
+                    "is_original": True,
+                    "importance": 25,
+                    "category": "web_performance",
+                    "topics": ["javascript", "pwa"],
+                    "ats_bullets": ["Built an offline-first PWA."],
+                },
+            ]
+        }), encoding="utf-8")
+
+        base = ResumeData(basics=Basics(name="Alex Morgan", email="alex@example.com"))
+        jd = "Frontend React TypeScript web application"
+        with patch.object(self.tracker, "GITHUB_CACHE_FILE", cache_path):
+            tailored = self.tracker._build_tailored_resume_data(
+                base, jd, {"company": "Example", "role": "Web Developer", "notes": ""}
+            )
+
+        self.assertEqual(tailored.projects[0].name, "PinnedWeb")
+        self.assertIn("LowWeb", [p.name for p in tailored.projects])
+
+    def test_tailwind_evidence_changes_tailored_resume_and_ats_match(self):
+        from resume_forge.core.schema import ResumeData, Basics
+
+        cache_path = self.tmp_path / "github_tailwind.json"
+        cache_path.write_text(json.dumps({
+            "projects": [
+                {
+                    "repo": "sector-7",
+                    "is_original": True,
+                    "importance": 100,
+                    "category": "web_performance",
+                    "topics": ["react", "typescript", "tailwindcss"],
+                    "ats_bullets": ["Built the marketplace interface with React, TypeScript, and Tailwind CSS."],
+                    "url": "https://github.com/alex/sector-7",
+                }
+            ]
+        }), encoding="utf-8")
+
+        with patch.object(self.tracker, "GITHUB_CACHE_FILE", cache_path):
+            tailored = self.tracker._build_tailored_resume_data(
+                ResumeData(basics=Basics(name="Alex Morgan", email="alex@example.com")),
+                "Frontend engineer with React, TypeScript, and Tailwind CSS",
+                {"company": "Example", "role": "Frontend Engineer", "notes": ""},
+            )
+
+        self.assertEqual(tailored.projects[0].name, "sector-7")
+        report = self.tracker.ATSAnalyzer(tailored).analyze(
+            "Frontend engineer with React, TypeScript, and Tailwind CSS"
+        )
+        self.assertIn("Tailwind CSS", report["matched_keywords"])
+        self.assertNotIn("Tailwind CSS", report.get("unverified_matched_keywords", []))
+
+    def test_auto_tailor_only_injects_explicitly_requested_keywords(self):
+        """Tailoring must not copy every missing JD keyword into Skills.
+
+        That blanket injection was what manufactured the ATS score: the resume
+        was edited and then re-scored against the same JD. Only a chip click or
+        a saved custom keyword represents real user intent.
+        """
+        from resume_forge.core.schema import ResumeData, Basics, SkillItem
+
+        base = ResumeData(
+            basics=Basics(name="Alex Morgan", email="alex@example.com"),
+            skills=[SkillItem(name="Systems & Tools", keywords=["Python"])],
+        )
+        jd = "Requirements: Kubernetes, Rust, and Terraform."
+        row = {"company": "Example", "role": "Systems Intern"}
+
+        with patch.object(self.tracker, "GITHUB_CACHE_FILE", self.tmp_path / "no-cache.json"):
+            auto = self.tracker._build_tailored_resume_data(base, jd, row)
+            explicit = self.tracker._build_tailored_resume_data(
+                base, jd, row, inject_keywords=["Rust"]
+            )
+            saved = self.tracker._build_tailored_resume_data(
+                base, jd, {**row, "custom_keywords": '["Kubernetes"]'}
+            )
+
+        def keywords(data):
+            return {kw.lower() for skill in data.skills for kw in skill.keywords}
+
+        self.assertEqual(keywords(auto), {"python"})
+        self.assertIn("rust", keywords(explicit))
+        self.assertNotIn("kubernetes", keywords(explicit))
+        self.assertIn("kubernetes", keywords(saved))
+        self.assertNotIn("rust", keywords(saved))
+
+    def test_open_source_bullets_come_from_recorded_prs(self):
+        from resume_forge.core.schema import ResumeData, Basics
+
+        cache_path = self.tmp_path / "github_highlights.json"
+        cache_path.write_text(json.dumps({
+            "projects": [
+                {
+                    "repo": "widget",
+                    "url": "https://github.com/alex/widget",
+                    "upstream_repo": "org/widget",
+                    "upstream_url": "https://github.com/org/widget",
+                    "is_original": False,
+                    "has_upstream_pr": True,
+                    "pr_status": "merged",
+                    "category": "systems_software",
+                    "topics": ["c++"],
+                    "ats_bullets": [
+                        "Authored 7 upstream PRs for the widget runtime.",
+                        "Architected and implemented widget with zero runtime bloat.",
+                        "Cut idle CPU use from 100.5% to 0.1% with adaptive polling.",
+                    ],
+                    "prs": [
+                        {"number": 32, "title": "fix(core): recover USB stalls", "state": "merged", "merged": True, "url": "https://github.com/org/widget/pull/32"},
+                        {"number": 31, "title": "fix(gui): clip footer", "state": "open", "merged": False},
+                    ],
+                },
+                {
+                    "repo": "gizmo",
+                    "url": "https://github.com/alex/gizmo",
+                    "upstream_repo": "org/gizmo",
+                    "upstream_url": "https://github.com/org/gizmo",
+                    "is_original": False,
+                    "has_upstream_pr": True,
+                    "pr_status": "merged",
+                    "category": "systems_software",
+                    "topics": ["c++"],
+                    "ats_bullets": ["Hardened execution pipeline against edge-case failures."],
+                    "prs": [
+                        {"number": 21, "title": "fix(core): drop stale frames", "state": "merged", "merged": True, "url": "https://github.com/org/gizmo/pull/21"},
+                        {"number": 20, "title": "test: cover frame expiry", "state": "merged", "merged": True},
+                    ],
+                }
+            ]
+        }), encoding="utf-8")
+
+        with patch.object(self.tracker, "GITHUB_CACHE_FILE", cache_path):
+            tailored = self.tracker._build_tailored_resume_data(
+                ResumeData(basics=Basics(name="Alex Morgan", email="alex@example.com")),
+                "C++ Systems",
+                {"company": "Example", "role": "Systems Intern"},
+            )
+
+        entry = next(o for o in tailored.open_source if o.project == "widget")
+        self.assertEqual(entry.url, "https://github.com/org/widget")
+        self.assertEqual(entry.pr_url, "https://github.com/org/widget/pull/32")
+        self.assertEqual(entry.pr_ref, "PR #32")
+        self.assertEqual(
+            entry.highlights[0],
+            "Merged 1 upstream PR to org/widget covering USB transport.",
+        )
+        self.assertNotIn("fix(core): recover USB stalls", " ".join(entry.highlights))
+        self.assertFalse(any("Authored 7 upstream PRs" in h for h in entry.highlights))
+        self.assertFalse(any("zero runtime bloat" in h for h in entry.highlights))
+        self.assertIn("Cut idle CPU use", entry.highlights[1])
+        for bullet in entry.highlights:
+            for token in ("_", "#", '"', "->"):
+                self.assertNotIn(token, bullet)
+
+        gizmo = next(o for o in tailored.open_source if o.project == "gizmo")
+        self.assertEqual(
+            gizmo.highlights[0],
+            "Merged 2 upstream PRs to org/gizmo covering core reliability and test coverage.",
+        )
+        self.assertEqual(len(gizmo.highlights), 1)
+        self.assertFalse(any("Hardened execution pipeline" in h for h in gizmo.highlights))
+
+    def test_leak_detector_blocks_placeholder_descriptions_and_clinical_roles(self):
+        import leak_detector
+
+        is_leak1, reason1 = leak_detector.audit_job_leak(
+            "MAKO Intern",
+            "Work Flexibility: Not available Insert job description here. Travel Percentage: None\nMAKO Intern at Stryker (Gurugram, India). Category: other. Source: Sarthzk Internship Tracker (workday)."
+        )
+        self.assertTrue(is_leak1)
+
+        is_leak2, reason2 = leak_detector.audit_job_leak(
+            "Clinical Intern",
+            "Work Flexibility: Not available. Build clinical workflows and support hospital trials with cross-functional teams."
+        )
+        self.assertTrue(is_leak2)
+        self.assertIn("Non-technical", reason2)
+
+        is_leak3, reason3 = leak_detector.audit_job_leak(
+            "Software Engineer Intern",
+            "Work Flexibility: Not available Insert job description here. Travel Percentage: None\nSoftware Engineer Intern at Example (Bengaluru, India)."
+        )
+        self.assertTrue(is_leak3)
+        self.assertIn("Description Quality", reason3)
+
+        is_leak4, reason4 = leak_detector.audit_job_leak(
+            "Software Engineer Intern",
+            "Software Engineer Intern at PayPal (Bangalore, India). Category: swe. Source: Sarthzk Internship Tracker. eligible_batches: [2028]"
+        )
+        self.assertTrue(is_leak4)
+
+        is_leak_ok, reason_ok = leak_detector.audit_job_leak(
+            "Forward Deployed Software Engineer Intern",
+            "Join our Forward Deployed Engineering team to build Python APIs, React dashboards, and PostgreSQL data pipelines directly with enterprise customers."
+        )
+        self.assertFalse(is_leak_ok, msg=reason_ok)
+
+    def test_scout_liveness_detects_dead_workday_greenhouse_and_closed_text(self):
+        import io
+        import urllib.error
+        import scout
+
+        class _FakeResp:
+            def __init__(self, body, status=200):
+                self._body = body.encode("utf-8")
+                self.status = status
+
+            def read(self, n=-1):
+                return self._body[:n] if n and n > 0 else self._body
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        def fake_urlopen(req, timeout=8):
+            url = req.full_url if hasattr(req, "full_url") else str(req)
+            if "myworkdayjobs.com" in url:
+                raise urllib.error.HTTPError(url, 422, "Unprocessable Entity", {}, io.BytesIO(b""))
+            if "boards-api.greenhouse.io" in url:
+                raise urllib.error.HTTPError(url, 404, "Not Found", {}, io.BytesIO(b""))
+            if "closed.example" in url:
+                return _FakeResp("<html><body>Sorry, this job doesn't exist anymore.</body></html>")
+            if "live.example" in url:
+                return _FakeResp("<html><body>Apply now for Software Engineer Intern</body></html>")
+            raise AssertionError(f"Unexpected URL: {url}")
+
+        with patch.object(scout.urllib.request, "urlopen", side_effect=fake_urlopen):
+            alive_wd, reason_wd = scout.is_job_url_alive("https://intel.wd1.myworkdayjobs.com/External/job/Hillsboro/Intern_JR123")
+            self.assertFalse(alive_wd)
+            self.assertEqual(reason_wd, "http_422")
+
+            alive_gh, reason_gh = scout.is_job_url_alive("https://boards.greenhouse.io/acme/jobs/999")
+            self.assertFalse(alive_gh)
+            self.assertEqual(reason_gh, "http_404")
+
+            alive_closed, reason_closed = scout.is_job_url_alive("https://closed.example/job/1")
+            self.assertFalse(alive_closed)
+            self.assertEqual(reason_closed, "closed_text")
+
+            alive_ok, _ = scout.is_job_url_alive("https://live.example/job/2")
+            self.assertTrue(alive_ok)
+
+    def test_qa_answers_crud_and_matching(self):
+        saved = self.ledger.upsert_qa_answer(
+            "work_auth",
+            r"authorized.*work|visa\s+sponsorship",
+            "Yes, eligible to work in India; open to global sponsorship.",
+            category="eligibility",
+        )
+        self.assertEqual(saved["question_key"], "work_auth")
+        all_rows = self.ledger.list_qa_answers()
+        self.assertEqual(len(all_rows), 1)
+
+        matched = self.ledger.match_qa_answer("Are you legally authorized to work?")
+        self.assertIsNotNone(matched)
+        self.assertEqual(matched["question_key"], "work_auth")
+
+        self.assertTrue(self.ledger.delete_qa_answer("work_auth"))
+        self.assertIsNone(self.ledger.match_qa_answer("Are you legally authorized to work?"))
+
+    def test_hunter_concurrent_dedup_prefers_direct_ats(self):
+        from resume_forge.core.hunter import JobHunter, JobPosting
+
+        class _FakeProvider:
+            def __init__(self, name, postings):
+                self.name = name
+                self._postings = postings
+
+            def fetch_jobs(self, role="", location="", limit=20):
+                return self._postings
+
+        p_agg = JobPosting(
+            id="agg_1", company="Acme", title="Software Engineer Intern",
+            location="Remote", url="https://agg.example/1", apply_url="https://agg.example/1",
+            ats_type="sarthzk", description="Short stub",
+        )
+        p_direct = JobPosting(
+            id="gh_1", company="Acme", title="Software Engineer Intern",
+            location="Remote", url="https://boards.greenhouse.io/acme/jobs/1",
+            apply_url="https://boards.greenhouse.io/acme/jobs/1",
+            ats_type="greenhouse", description="Full Python and PostgreSQL internship description.",
+        )
+
+        hunter = JobHunter(provider="all", role="software engineer intern", seniority="intern")
+        with patch.object(hunter, "get_providers", return_value=[_FakeProvider("sarthzk", [p_agg]), _FakeProvider("greenhouse", [p_direct])]):
+            results = hunter.hunt(max_workers=2)
+
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0].ats_type, "greenhouse")
+
+    def test_ledger_post_commit_json_sync_and_tracker_csrf_and_fork_all(self):
+        self.ledger.upsert_application(
+            app_id="sync_1",
+            company="SyncCo",
+            role="Systems Intern",
+            url="https://syncco.example/1",
+            status="DISCOVERED",
+        )
+        self.assertTrue(self.ledger.set_deadline("sync_1", "2027-04-01", deadline_type="oa"))
+        self.assertTrue(self.ledger.update_job_description("sync_1", "Rust and Linux systems"))
+        self.assertEqual(self.ledger.add_custom_keyword("sync_1", "Rust"), ["Rust"])
+
+        synced = json.loads((self.tmp_path / "applications.json").read_text(encoding="utf-8"))["applications"]
+        sync_rec = next(a for a in synced if a["id"] == "sync_1")
+        self.assertEqual(sync_rec["oa_deadline"], "2027-04-01")
+        self.assertEqual(sync_rec["job_description"], "Rust and Linux systems")
+        self.assertEqual(json.loads(sync_rec["custom_keywords"]), ["Rust"])
+
+        # Cross-origin POST must be rejected with 403
+        class _DummyPost(self.tracker.TrackerHTTPHandler):
+            def __init__(self_h):
+                raw = b'{"company":"Evil"}'
+                self_h.rfile = BytesIO(raw)
+                self_h.wfile = BytesIO()
+                self_h.headers = {"Origin": "https://evil.example", "Content-Length": str(len(raw))}
+                self_h.path = "/applied"
+                self_h._status = None
+                self_h._headers = {}
+
+            def send_response(self_h, code, message=None):
+                self_h._status = code
+
+            def send_header(self_h, k, v):
+                self_h._headers[k] = v
+
+            def end_headers(self_h):
+                pass
+
+            def log_message(self_h, format, *args):
+                pass
+
+        h_evil = _DummyPost()
+        h_evil.do_POST()
+        self.assertEqual(h_evil._status, 403)
+
+        # fork_filter_mode == "all" includes forks without upstream PRs
+        from resume_forge.core.schema import ResumeData, Basics
+        cache_path = self.tmp_path / "github_highlights.json"
+        cache_path.write_text(json.dumps({
+            "projects": [
+                {"repo": "fork-merged", "is_original": False, "has_upstream_pr": True, "category": "systems_software", "topics": ["c++"], "ats_bullets": ["Merged PR"], "url": "https://github.com/a/fm"},
+                {"repo": "fork-unsubmitted", "is_original": False, "has_upstream_pr": False, "category": "systems_software", "topics": ["c++"], "ats_bullets": ["Local fork"], "url": "https://github.com/a/fu"},
+            ]
+        }), encoding="utf-8")
+        with patch.object(self.tracker, "GITHUB_CACHE_FILE", cache_path):
+            self.tracker._save_repo_preferences({"fork_filter_mode": "all"})
+            tailored = self.tracker._build_tailored_resume_data(
+                ResumeData(basics=Basics(name="Alex Morgan", email="alex@example.com")),
+                "C++ Systems",
+                {"company": "Example", "role": "Systems Intern"},
+            )
+            oss_names = [o.project for o in tailored.open_source]
+            self.assertIn("fork-unsubmitted", oss_names)
 
 
 if __name__ == "__main__":
