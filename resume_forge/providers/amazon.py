@@ -19,7 +19,12 @@ class AmazonProvider(BaseATSProvider):
             "sort=recent"
         ]
         if role:
-            params.append(f"base_query={urllib.request.quote(role)}")
+            if "," not in role:
+                params.append(f"base_query={urllib.request.quote(role)}")
+            else:
+                role_tokens = [t.strip().lower() for t in role.split(",") if t.strip()]
+                if any(re.search(r'\bintern(?:ship)?\b', t) for t in role_tokens):
+                    params.append("base_query=intern")
 
         # Location parameter if provided: query every recognized country so a
         # multi-country profile is not silently reduced to the first country.

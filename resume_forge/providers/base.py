@@ -113,21 +113,25 @@ _US_STATE_NAMES = frozenset({
     "washington", "west virginia", "wisconsin", "wyoming",
 })
 _REMOTE_WORDS = ("remote", "worldwide", "anywhere", "distributed", "virtual", "telecommute", "wfh", "home based", "global")
-_ANYWHERE_TOKENS = {"worldwide", "global", "anywhere", "all", "*"}
+_ANYWHERE_TOKENS = {"all", "*"}
 _LOCATION_ALIASES = {
-    "ca": ("canada",), "can": ("canada",), "canada": ("canada",),
+    "ca": ("canada", "toronto", "montreal", "vancouver", "waterloo", "kitchener", "ottawa", "calgary"),
+    "can": ("canada", "toronto", "montreal", "vancouver", "waterloo", "kitchener", "ottawa", "calgary"),
+    "canada": ("canada", "toronto", "montreal", "vancouver", "waterloo", "kitchener", "ottawa", "calgary"),
     "us": ("united states", "usa", "u.s.", "u.s.a."),
     "usa": ("united states", "usa", "u.s.", "u.s.a."),
     "united states": ("united states", "usa", "u.s.", "u.s.a."),
-    "uk": ("united kingdom", "great britain", "england", "scotland", "wales"),
-    "gb": ("united kingdom", "great britain", "england", "scotland", "wales"),
-    "gbr": ("united kingdom", "great britain", "england", "scotland", "wales"),
-    "united kingdom": ("united kingdom", "great britain", "england", "scotland", "wales"),
-    "in": ("india",), "ind": ("india",), "india": ("india",),
-    "de": ("germany", "deutschland"), "deu": ("germany", "deutschland"), "germany": ("germany", "deutschland"),
-    "ch": ("switzerland", "schweiz", "suisse"), "che": ("switzerland", "schweiz", "suisse"),
-    "jp": ("japan",), "jpn": ("japan",), "japan": ("japan",),
-    "ie": ("ireland",), "irl": ("ireland",), "ireland": ("ireland",),
+    "uk": ("united kingdom", "great britain", "england", "scotland", "wales", "london"),
+    "gb": ("united kingdom", "great britain", "england", "scotland", "wales", "london"),
+    "gbr": ("united kingdom", "great britain", "england", "scotland", "wales", "london"),
+    "united kingdom": ("united kingdom", "great britain", "england", "scotland", "wales", "london"),
+    "in": ("india", "bengaluru", "bangalore", "hyderabad", "pune", "chennai", "mumbai", "delhi", "new delhi", "ncr", "noida", "gurugram", "gurgaon", "kolkata"),
+    "ind": ("india", "bengaluru", "bangalore", "hyderabad", "pune", "chennai", "mumbai", "delhi", "new delhi", "ncr", "noida", "gurugram", "gurgaon", "kolkata"),
+    "india": ("india", "bengaluru", "bangalore", "hyderabad", "pune", "chennai", "mumbai", "delhi", "new delhi", "ncr", "noida", "gurugram", "gurgaon", "kolkata"),
+    "de": ("germany", "deutschland", "berlin", "munich", "frankfurt", "hamburg"), "deu": ("germany", "deutschland", "berlin", "munich", "frankfurt", "hamburg"), "germany": ("germany", "deutschland", "berlin", "munich", "frankfurt", "hamburg"),
+    "ch": ("switzerland", "schweiz", "suisse", "geneva", "zurich", "zürich"), "che": ("switzerland", "schweiz", "suisse", "geneva", "zurich", "zürich"),
+    "jp": ("japan", "tokyo", "osaka"), "jpn": ("japan", "tokyo", "osaka"), "japan": ("japan", "tokyo", "osaka"),
+    "ie": ("ireland", "dublin"), "irl": ("ireland", "dublin"), "ireland": ("ireland", "dublin"),
     "fr": ("france",), "fra": ("france",), "france": ("france",),
     "sg": ("singapore",), "sgp": ("singapore",), "singapore": ("singapore",),
     "au": ("australia",), "aus": ("australia",), "australia": ("australia",),
@@ -149,7 +153,7 @@ def match_location(job_location_str: str, target_location: str = "") -> bool:
     provinces, and US state abbreviations without treating ``CA`` (California)
     as Canada.
     """
-    if not target_location or target_location.lower() in _ANYWHERE_TOKENS:
+    if not target_location or target_location.strip().lower() in {"worldwide", "global", "anywhere", "all", "*"}:
         return True
     job_loc_lower = (job_location_str or "").lower()
     job_loc_raw = job_location_str or ""
@@ -164,7 +168,9 @@ def match_location(job_location_str: str, target_location: str = "") -> bool:
             continue
 
         if token in ("ca", "can", "canada"):
-            if re.search(r'\bcanada\b', job_loc_lower) or _CA_PROVINCE_RE.search(job_loc_raw):
+            if _CA_PROVINCE_RE.search(job_loc_raw) or any(
+                re.search(r'\b' + re.escape(c) + r'\b', job_loc_lower) for c in _LOCATION_ALIASES["canada"]
+            ):
                 return True
             continue
 

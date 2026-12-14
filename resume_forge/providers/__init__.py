@@ -32,6 +32,11 @@ from .hackernews import HNHiringProvider
 from .rss import RSSFeedProvider
 from .sarthzk import SarthzkTrackerProvider
 from .simplify import SimplifyJobsProvider
+from .jobicy import JobicyProvider
+from .recruitee import RecruiteeProvider
+from .personio import PersonioProvider
+from .workable import WorkableProvider
+from .rippling import RipplingProvider
 
 # Auto-register all standard built-in ATS providers
 ATSProviderRegistry.register("amazon", AmazonProvider)
@@ -45,6 +50,11 @@ ATSProviderRegistry.register("hn", HNHiringProvider, aliases=["yc", "hnhiring"])
 ATSProviderRegistry.register("rss", RSSFeedProvider, aliases=["feed", "atom"])
 ATSProviderRegistry.register("sarthzk", SarthzkTrackerProvider, aliases=["sarthzktracker"])
 ATSProviderRegistry.register("simplify", SimplifyJobsProvider, aliases=["simplifyjobs"])
+ATSProviderRegistry.register("jobicy", JobicyProvider)
+ATSProviderRegistry.register("recruitee", RecruiteeProvider)
+ATSProviderRegistry.register("personio", PersonioProvider)
+ATSProviderRegistry.register("workable", WorkableProvider)
+ATSProviderRegistry.register("rippling", RipplingProvider, aliases=["rippling-ats"])
 
 __all__ = [
     "BaseATSProvider",
@@ -60,6 +70,11 @@ __all__ = [
     "RSSFeedProvider",
     "SarthzkTrackerProvider",
     "SimplifyJobsProvider",
+    "JobicyProvider",
+    "RecruiteeProvider",
+    "PersonioProvider",
+    "WorkableProvider",
+    "RipplingProvider",
     "DEFAULT_HEADERS",
     "ISO_COUNTRY_MAP",
     "ISO_2_MAP",

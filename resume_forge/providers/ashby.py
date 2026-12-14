@@ -4,6 +4,7 @@ import json
 import urllib.request
 from typing import List, Optional, Any
 from .base import BaseATSProvider, DEFAULT_HEADERS, clean_html, match_location, match_role
+from ..core.fetcher import parse_deadline_value
 
 
 class AshbyProvider(BaseATSProvider):
@@ -47,7 +48,8 @@ class AshbyProvider(BaseATSProvider):
                         location=loc_name,
                         url=job_url,
                         apply_url=apply_url,
-                        description=desc
+                        description=desc,
+                        deadline=parse_deadline_value(job.get("applicationDeadline")),
                     ))
                     if len(postings) >= limit:
                         break

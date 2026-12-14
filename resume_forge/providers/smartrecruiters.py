@@ -31,8 +31,8 @@ class SmartRecruitersProvider(BaseATSProvider):
         # Limit 100 prevents early pagination truncation across large requisitions
         params = ["limit=100"]
 
-        # Only pass q parameter if not CERN (CERN roles use specialized titles like CERN Summer Student Programme)
-        if role and not is_cern:
+        # Only pass q parameter for single-phrase non-CERN queries (SmartRecruiters treats q= words as AND)
+        if role and not is_cern and "," not in role:
             params.append(f"q={urllib.request.quote(role)}")
 
         # SmartRecruiters treats repeated country= params as AND, not OR, so only

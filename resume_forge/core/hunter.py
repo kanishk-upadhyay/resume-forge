@@ -23,6 +23,7 @@ from .parser import LatexResumeParser
 from .compiler import ResumeCompiler
 from .ats import ATSAnalyzer
 from .exporter import ResumeExporter
+from .fetcher import parse_deadline_value
 
 
 class _HostRateLimiter:
@@ -90,6 +91,7 @@ class JobPosting:
     matched_keywords: List[str] = field(default_factory=list)
     paired_resume_pdf: Optional[str] = None
     paired_resume_tex: Optional[str] = None
+    deadline: Optional[str] = None
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -103,7 +105,8 @@ class JobPosting:
             "match_rate_percent": self.match_rate_percent,
             "matched_keywords": self.matched_keywords,
             "paired_resume_pdf": self.paired_resume_pdf,
-            "paired_resume_tex": self.paired_resume_tex
+            "paired_resume_tex": self.paired_resume_tex,
+            "deadline": self.deadline,
         }
 
 
@@ -300,21 +303,25 @@ _US_STATE_NAMES = frozenset({
     "washington", "west virginia", "wisconsin", "wyoming",
 })
 _REMOTE_WORDS = ("remote", "worldwide", "anywhere", "distributed", "virtual", "telecommute", "wfh", "home based", "global")
-_ANYWHERE_TOKENS = {"worldwide", "global", "anywhere", "all", "*"}
+_ANYWHERE_TOKENS = {"all", "*"}
 _LOCATION_ALIASES = {
-    "ca": ("canada",), "can": ("canada",), "canada": ("canada",),
+    "ca": ("canada", "toronto", "montreal", "vancouver", "waterloo", "kitchener", "ottawa", "calgary"),
+    "can": ("canada", "toronto", "montreal", "vancouver", "waterloo", "kitchener", "ottawa", "calgary"),
+    "canada": ("canada", "toronto", "montreal", "vancouver", "waterloo", "kitchener", "ottawa", "calgary"),
     "us": ("united states", "usa", "u.s.", "u.s.a."),
     "usa": ("united states", "usa", "u.s.", "u.s.a."),
     "united states": ("united states", "usa", "u.s.", "u.s.a."),
-    "uk": ("united kingdom", "great britain", "england", "scotland", "wales"),
-    "gb": ("united kingdom", "great britain", "england", "scotland", "wales"),
-    "gbr": ("united kingdom", "great britain", "england", "scotland", "wales"),
-    "united kingdom": ("united kingdom", "great britain", "england", "scotland", "wales"),
-    "in": ("india",), "ind": ("india",), "india": ("india",),
-    "de": ("germany", "deutschland"), "deu": ("germany", "deutschland"), "germany": ("germany", "deutschland"),
-    "ch": ("switzerland", "schweiz", "suisse"), "che": ("switzerland", "schweiz", "suisse"),
-    "jp": ("japan",), "jpn": ("japan",), "japan": ("japan",),
-    "ie": ("ireland",), "irl": ("ireland",), "ireland": ("ireland",),
+    "uk": ("united kingdom", "great britain", "england", "scotland", "wales", "london"),
+    "gb": ("united kingdom", "great britain", "england", "scotland", "wales", "london"),
+    "gbr": ("united kingdom", "great britain", "england", "scotland", "wales", "london"),
+    "united kingdom": ("united kingdom", "great britain", "england", "scotland", "wales", "london"),
+    "in": ("india", "bengaluru", "bangalore", "hyderabad", "pune", "chennai", "mumbai", "delhi", "new delhi", "ncr", "noida", "gurugram", "gurgaon", "kolkata"),
+    "ind": ("india", "bengaluru", "bangalore", "hyderabad", "pune", "chennai", "mumbai", "delhi", "new delhi", "ncr", "noida", "gurugram", "gurgaon", "kolkata"),
+    "india": ("india", "bengaluru", "bangalore", "hyderabad", "pune", "chennai", "mumbai", "delhi", "new delhi", "ncr", "noida", "gurugram", "gurgaon", "kolkata"),
+    "de": ("germany", "deutschland", "berlin", "munich", "frankfurt", "hamburg"), "deu": ("germany", "deutschland", "berlin", "munich", "frankfurt", "hamburg"), "germany": ("germany", "deutschland", "berlin", "munich", "frankfurt", "hamburg"),
+    "ch": ("switzerland", "schweiz", "suisse", "geneva", "zurich", "zürich"), "che": ("switzerland", "schweiz", "suisse", "geneva", "zurich", "zürich"),
+    "jp": ("japan", "tokyo", "osaka"), "jpn": ("japan", "tokyo", "osaka"), "japan": ("japan", "tokyo", "osaka"),
+    "ie": ("ireland", "dublin"), "irl": ("ireland", "dublin"), "ireland": ("ireland", "dublin"),
     "fr": ("france",), "fra": ("france",), "france": ("france",),
     "sg": ("singapore",), "sgp": ("singapore",), "singapore": ("singapore",),
     "au": ("australia",), "aus": ("australia",), "australia": ("australia",),
@@ -337,7 +344,7 @@ def _match_location(job_location_str: str, target_location: str) -> bool:
     provinces, and US state abbreviations without treating ``CA`` (California)
     as Canada.
     """
-    if not target_location or target_location.lower() in _ANYWHERE_TOKENS:
+    if not target_location or target_location.strip().lower() in {"worldwide", "global", "anywhere", "all", "*"}:
         return True
     job_loc_lower = (job_location_str or "").lower()
     job_loc_raw = job_location_str or ""
@@ -351,9 +358,11 @@ def _match_location(job_location_str: str, target_location: str) -> bool:
                 return True
             continue
 
-        # Canada: match the country name or a province code, never bare "CA".
+        # Canada: match the country name, Canadian cities, or a province code, never bare "CA".
         if token in ("ca", "can", "canada"):
-            if re.search(r'\bcanada\b', job_loc_lower) or _CA_PROVINCE_RE.search(job_loc_raw):
+            if _CA_PROVINCE_RE.search(job_loc_raw) or any(
+                re.search(r'\b' + re.escape(c) + r'\b', job_loc_lower) for c in _LOCATION_ALIASES["canada"]
+            ):
                 return True
             continue
 
@@ -596,7 +605,12 @@ class AmazonProvider(BaseATSProvider):
             "sort=recent"
         ]
         if role:
-            params.append(f"base_query={urllib.request.quote(role)}")
+            if "," not in role:
+                params.append(f"base_query={urllib.request.quote(role)}")
+            else:
+                role_tokens = [t.strip().lower() for t in role.split(",") if t.strip()]
+                if any(re.search(r'\bintern(?:ship)?\b', t) for t in role_tokens):
+                    params.append("base_query=intern")
 
         # Location parameter if provided: query every recognized country so a
         # multi-country profile (e.g. India + Switzerland + Japan) is not
@@ -674,7 +688,8 @@ class SmartRecruitersProvider(BaseATSProvider):
         postings = []
         is_cern = self.company_id.upper() == "CERN" or "CERN" in self.company_name.upper()
         params = ["limit=100"]
-        if role and not is_cern:
+        # Omit q= for multi-role comma queries since SmartRecruiters treats q= words as AND
+        if role and not is_cern and "," not in role:
             params.append(f"q={urllib.request.quote(role)}")
         # SmartRecruiters treats repeated country= params as AND, not OR, so only
         # send a server-side filter for a single-country request and let local
@@ -768,7 +783,8 @@ class GreenhouseProvider(BaseATSProvider):
                         location=loc_name,
                         url=direct_url,
                         apply_url=apply_url,
-                        description=content_text
+                        description=content_text,
+                        deadline=parse_deadline_value(job.get("application_deadline")),
                     ))
                     if len(postings) >= limit:
                         break
@@ -876,7 +892,8 @@ class AshbyProvider(BaseATSProvider):
                         location=loc_str,
                         url=job_url,
                         apply_url=apply_url,
-                        description=desc
+                        description=desc,
+                        deadline=parse_deadline_value(job.get("applicationDeadline")),
                     ))
                     if len(postings) >= limit:
                         break
@@ -1269,6 +1286,7 @@ class RSSFeedProvider(BaseATSProvider):
 from ..providers.registry import ATSProviderRegistry
 from ..providers.sarthzk import SarthzkTrackerProvider
 from ..providers.simplify import SimplifyJobsProvider
+from ..providers.jobicy import JobicyProvider
 
 
 # Auto-register standard built-in ATS providers
@@ -1280,8 +1298,10 @@ ATSProviderRegistry.register("ashby", AshbyProvider)
 ATSProviderRegistry.register("workday", WorkdayProvider, aliases=["wd"])
 ATSProviderRegistry.register("aikyam", AikyamProvider, aliases=["aikyamjobs"])
 ATSProviderRegistry.register("hn", HNHiringProvider, aliases=["yc", "hnhiring"])
+ATSProviderRegistry.register("rss", RSSFeedProvider, aliases=["feed", "atom"])
 ATSProviderRegistry.register("sarthzk", SarthzkTrackerProvider, aliases=["sarthzktracker"])
 ATSProviderRegistry.register("simplify", SimplifyJobsProvider, aliases=["simplifyjobs"])
+ATSProviderRegistry.register("jobicy", JobicyProvider)
 
 
 class OracleHCMProvider(BaseATSProvider):
@@ -1615,6 +1635,9 @@ class JobHunter:
         if p_target in ("all", "simplify", "simplifyjobs"):
             providers.append(SimplifyJobsProvider())
 
+        if p_target in ("all", "jobicy"):
+            providers.append(JobicyProvider())
+
         if p_target in ("all", "hn", "yc", "hnhiring"):
             providers.append(HNHiringProvider())
 
@@ -1638,10 +1661,15 @@ class JobHunter:
                             providers.append(LeverProvider(c_id, b.get("name")))
                         elif ats_type == "greenhouse":
                             providers.append(GreenhouseProvider(c_id, b.get("name")))
+                        elif ats_type == "rss":
+                            feed_url = b.get("url") or c_id
+                            providers.append(RSSFeedProvider(feed_url, b.get("name", "RSS Feed")))
                         elif prov_cls:
                             providers.append(prov_cls(c_id))
                     elif isinstance(b, str):
-                        if ats_type == "greenhouse":
+                        if ats_type == "rss":
+                            providers.append(RSSFeedProvider(b, "RSS Feed"))
+                        elif ats_type == "greenhouse":
                             providers.append(GreenhouseProvider(b))
                         elif ats_type == "lever":
                             providers.append(LeverProvider(b))
@@ -1744,10 +1772,12 @@ class JobHunter:
                 posting.location, ", ".join(self.exclude_locations)
             ):
                 continue
-            if self.location and not _match_location(
-                f"{posting.location or ''} {posting.description or ''}", self.location
-            ):
-                continue
+            if self.location:
+                raw_loc = (posting.location or "").strip()
+                generic_loc = not raw_loc or raw_loc.lower() in ("unspecified", "various", "global", "multiple", "n/a")
+                loc_target = f"{raw_loc} {posting.description or ''}" if generic_loc else raw_loc
+                if not _match_location(loc_target, self.location):
+                    continue
             if self.remote_only and not _is_remote_location(posting.location, posting.description):
                 continue
 

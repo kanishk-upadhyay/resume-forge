@@ -10,7 +10,7 @@ from resume_forge.core.hunter import (
     AmazonProvider, SmartRecruitersProvider,
     GreenhouseProvider, LeverProvider, AshbyProvider, WorkdayProvider,
     AikyamProvider, HNHiringProvider, RSSFeedProvider,
-    SarthzkTrackerProvider, SimplifyJobsProvider, _clean_html,
+    SarthzkTrackerProvider, SimplifyJobsProvider, JobicyProvider, _clean_html,
     _match_seniority, _match_experience, _match_role, _match_location
 )
 
@@ -34,6 +34,28 @@ class TestJobHunter(unittest.TestCase):
         self.assertEqual(d["title"], "Software Engineer Intern")
         self.assertEqual(d["company"], "Amazon")
         self.assertEqual(d["match_rate_percent"], 90)
+        self.assertIsNone(d["deadline"])
+
+    @patch("urllib.request.urlopen")
+    def test_greenhouse_provider_carries_application_deadline(self, mock_urlopen):
+        """Greenhouse's boards API exposes application_deadline; preserve it."""
+        payload = {
+            "jobs": [{
+                "id": 42,
+                "title": "Software Engineer Intern",
+                "location": {"name": "Remote"},
+                "absolute_url": "https://boards.greenhouse.io/acme/jobs/42",
+                "content": "<p>Build reliable systems.</p>",
+                "application_deadline": "2026-10-15T07:00:00.000Z",
+            }]
+        }
+        mock_resp = MagicMock()
+        mock_resp.read.return_value = json.dumps(payload).encode("utf-8")
+        mock_urlopen.return_value.__enter__.return_value = mock_resp
+
+        jobs = GreenhouseProvider("acme", "Acme").fetch_jobs(role="intern", location="", limit=5)
+        self.assertEqual(len(jobs), 1)
+        self.assertEqual(jobs[0].deadline, "2026-10-15")
 
     def test_clean_html(self):
         html = "<p>Looking for a <strong>Software Engineer</strong> with &amp; Python skills.</p>"
@@ -798,11 +820,16 @@ class TestJobHunter(unittest.TestCase):
         self.assertIn("simplify", all_names)
 
     def test_location_us_state_ca_does_not_match_canada(self):
-        """Verifies California ', CA' never falsely matches 'Canada'."""
+        """Verifies California ', CA' never falsely matches 'Canada' and city aliases stay synced."""
+        from resume_forge.providers.base import match_location as base_match_location
         self.assertFalse(_match_location("San Jose, CA", "India, Canada, Remote"))
         self.assertFalse(_match_location("Palo Alto, CA", "Canada"))
         self.assertTrue(_match_location("Montreal, QC, Canada", "Canada"))
+        self.assertTrue(_match_location("Toronto", "Canada"))
         self.assertTrue(_match_location("DE-Berlin-Trion Building", "Germany"))
+        self.assertTrue(base_match_location("Bengaluru", "India"))
+        self.assertTrue(base_match_location("Toronto", "Canada"))
+        self.assertFalse(base_match_location("San Jose, CA", "Canada, India"))
 
     def test_location_country_aliases_and_geo_filters(self):
         """Country names/ISO codes and 'Worldwide' resolve without state collisions."""
@@ -880,6 +907,104 @@ class TestJobHunter(unittest.TestCase):
             role="intern, student", location="India, Remote", limit=10
         )
         self.assertEqual([j.id for j in jobs], ["swe-1"])
+
+    @patch("urllib.request.urlopen")
+    def test_jobicy_provider_and_rss_custom_boards(self, mock_urlopen):
+        """Verifies JobicyProvider JSON parsing and custom_boards['rss'] resolution."""
+        mock_resp = MagicMock()
+        mock_resp.read.return_value = json.dumps({
+            "jobs": [
+                {
+                    "id": 42,
+                    "jobTitle": "Software Engineer Intern",
+                    "companyName": "OpenInfra",
+                    "jobGeo": "Anywhere",
+                    "jobDescription": "<p>Remote open-source Python &amp; Linux role.</p>",
+                    "url": "https://jobicy.com/jobs/42",
+                },
+                {
+                    "id": 43,
+                    "jobTitle": "Senior Staff Engineer",
+                    "companyName": "OpenInfra",
+                    "jobGeo": "Anywhere",
+                    "jobDescription": "Senior role.",
+                    "url": "https://jobicy.com/jobs/43",
+                },
+            ]
+        }).encode("utf-8")
+        mock_urlopen.return_value.__enter__.return_value = mock_resp
+
+        jobs = JobicyProvider().fetch_jobs(role="intern", location="Remote", limit=10)
+        self.assertEqual([j.id for j in jobs], ["42"])
+        self.assertEqual(jobs[0].ats_type, "jobicy")
+
+        prefs = HunterPreferences(custom_boards={"rss": [{"url": "https://www.fossjobs.net/rss/all/", "name": "FOSSJobs"}]})
+        providers = JobHunter(company="all", preferences=prefs).get_providers()
+        rss_provs = [p for p in providers if p.name == "rss"]
+        self.assertEqual(len(rss_provs), 1)
+        self.assertEqual(rss_provs[0].feed_url, "https://www.fossjobs.net/rss/all/")
+        self.assertEqual(rss_provs[0].feed_name, "FOSSJobs")
+
+    @patch("urllib.request.urlopen")
+    def test_smartrecruiters_and_amazon_multirole_queries(self, mock_urlopen):
+        """Verifies comma-separated role queries do not trigger server-side AND truncation."""
+        seen_urls = []
+
+        def fake_urlopen(req, timeout=10):
+            seen_urls.append(req.full_url)
+            resp = MagicMock()
+            if "smartrecruiters.com" in req.full_url:
+                resp.read.return_value = json.dumps({"content": []}).encode("utf-8")
+            else:
+                resp.read.return_value = json.dumps({"jobs": []}).encode("utf-8")
+            cm = MagicMock()
+            cm.__enter__.return_value = resp
+            return cm
+
+        mock_urlopen.side_effect = fake_urlopen
+        SmartRecruitersProvider("servicenow", "ServiceNow").fetch_jobs(
+            role="software engineer intern, sde intern", location="India, Remote", limit=10
+        )
+        AmazonProvider().fetch_jobs(
+            role="software engineer intern, sde intern", location="India, Remote", limit=10
+        )
+
+        self.assertNotIn("q=", seen_urls[0])
+        self.assertIn("base_query=intern", seen_urls[1])
+        self.assertNotIn("sde%20intern", seen_urls[1])
+
+    def test_hunt_ignores_boilerplate_description_locations(self):
+        """Verifies JobHunter.hunt() rejects excluded locations even if description says Worldwide/India."""
+        class StubProvider(BaseATSProvider):
+            name = "greenhouse"
+            def fetch_jobs(self, role="", location="", limit=10):
+                return [
+                    JobPosting(
+                        id="es-1",
+                        title="Software Engineering Intern",
+                        company="Datadog",
+                        ats_type="greenhouse",
+                        location="Madrid, Spain",
+                        url="https://example.com/es-1",
+                        apply_url="https://example.com/es-1",
+                        description="Datadog serves customers worldwide with teams in India and UK.",
+                    ),
+                    JobPosting(
+                        id="in-1",
+                        title="Software Engineering Intern",
+                        company="Datadog",
+                        ats_type="greenhouse",
+                        location="Bengaluru, India",
+                        url="https://example.com/in-1",
+                        apply_url="https://example.com/in-1",
+                        description="Build observability systems.",
+                    ),
+                ]
+
+        hunter = JobHunter(role="intern", location="India, Remote, Worldwide")
+        with patch.object(hunter, "get_providers", return_value=[StubProvider()]):
+            res = hunter.hunt()
+        self.assertEqual([j.id for j in res], ["in-1"])
 
 
 if __name__ == "__main__":
