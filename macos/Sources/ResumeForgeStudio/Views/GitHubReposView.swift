@@ -9,25 +9,39 @@ public struct GitHubRepoListView: View {
 
     public init() {}
 
+    private var ignoredCount: Int {
+        dataManager.githubRepos.filter { $0.isIgnored }.count
+    }
+
     private var filteredRepos: [GitHubRepo] {
         var list = dataManager.githubRepos
 
-        if selectedCategory != "ALL" {
+        switch selectedCategory {
+        case "IGNORED":
+            list = list.filter { $0.isIgnored }
+        case "ALL_FORKS":
+            list = list.filter { !$0.isIgnored && $0.isFork }
+        case "CONTRIBUTED_PRS":
+            list = list.filter { !$0.isIgnored && $0.isContributedFork }
+        case "ORIGINALS":
+            list = list.filter { !$0.isIgnored && !$0.isFork }
+        case "SYSTEMS":
             list = list.filter { repo in
+                guard !repo.isIgnored && (!repo.isFork || repo.isContributedFork || repo.effectiveImportance >= 75) else { return false }
                 let cat = (repo.category ?? "").lowercased()
                 let name = repo.repo.lowercased()
-                switch selectedCategory {
-                case "ORIGINALS":
-                    return !repo.isFork
-                case "FORKS":
-                    return repo.isFork
-                case "SYSTEMS":
-                    return cat.contains("system") || cat.contains("driver") || cat.contains("kernel") || cat.contains("embedded") || name.contains("driver") || name.contains("kernel") || name.contains("core")
-                case "APPS":
-                    return cat.contains("app") || cat.contains("fullstack") || cat.contains("web") || name.contains("web") || name.contains("app") || name.contains("resume")
-                default:
-                    return true
-                }
+                return cat.contains("system") || cat.contains("driver") || cat.contains("kernel") || cat.contains("embedded") || name.contains("driver") || name.contains("kernel") || name.contains("core")
+            }
+        case "APPS":
+            list = list.filter { repo in
+                guard !repo.isIgnored && (!repo.isFork || repo.isContributedFork || repo.effectiveImportance >= 75) else { return false }
+                let cat = (repo.category ?? "").lowercased()
+                let name = repo.repo.lowercased()
+                return cat.contains("app") || cat.contains("fullstack") || cat.contains("web") || name.contains("web") || name.contains("app") || name.contains("resume")
+            }
+        default: // "ALL"
+            list = list.filter { repo in
+                !repo.isIgnored && (!repo.isFork || repo.isContributedFork || repo.effectiveImportance >= 75)
             }
         }
 
@@ -37,6 +51,7 @@ public struct GitHubRepoListView: View {
                 repo.repo.lowercased().contains(q) ||
                 (repo.primary_language?.lowercased().contains(q) ?? false) ||
                 (repo.category?.lowercased().contains(q) ?? false) ||
+                (repo.upstream_repo?.lowercased().contains(q) ?? false) ||
                 (repo.ats_bullets?.contains(where: { $0.lowercased().contains(q) }) ?? false)
             }
         }
@@ -64,7 +79,27 @@ public struct GitHubRepoListView: View {
                         }
                     }
                     Spacer()
-                    Text("\(dataManager.githubRepos.count)")
+                    Button(action: {
+                        Task { await dataManager.triggerGitHubScan(fetchAll: true) }
+                    }) {
+                        HStack(spacing: 4) {
+                            if dataManager.isSyncingGitHub {
+                                ProgressView().controlSize(.mini)
+                            } else {
+                                Image(systemName: "arrow.triangle.2.circlepath")
+                                    .font(.caption2)
+                            }
+                            Text(dataManager.isSyncingGitHub ? "Syncing..." : "Fetch All")
+                                .font(.caption2)
+                                .fontWeight(.semibold)
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(dataManager.isSyncingGitHub)
+                    .help("Fetch all repositories from GitHub and inspect fork PR statuses")
+
+                    Text("\(filteredRepos.count)")
                         .font(.caption2)
                         .fontWeight(.bold)
                         .monospacedDigit()
@@ -86,6 +121,7 @@ public struct GitHubRepoListView: View {
                                 .foregroundStyle(.secondary)
                         }
                         .buttonStyle(.plain)
+                        .contentShape(Rectangle())
                     }
                 }
                 .padding(.horizontal, 8)
@@ -102,14 +138,22 @@ public struct GitHubRepoListView: View {
                         RepoCategoryPill(title: "Originals", isSelected: selectedCategory == "ORIGINALS") {
                             selectedCategory = "ORIGINALS"
                         }
-                        RepoCategoryPill(title: "FOSS Forks", isSelected: selectedCategory == "FORKS") {
-                            selectedCategory = "FORKS"
+                        RepoCategoryPill(title: "Contributed PRs", isSelected: selectedCategory == "CONTRIBUTED_PRS") {
+                            selectedCategory = "CONTRIBUTED_PRS"
+                        }
+                        RepoCategoryPill(title: "All Forks", isSelected: selectedCategory == "ALL_FORKS") {
+                            selectedCategory = "ALL_FORKS"
                         }
                         RepoCategoryPill(title: "Systems", isSelected: selectedCategory == "SYSTEMS") {
                             selectedCategory = "SYSTEMS"
                         }
                         RepoCategoryPill(title: "Apps", isSelected: selectedCategory == "APPS") {
                             selectedCategory = "APPS"
+                        }
+                        if ignoredCount > 0 || selectedCategory == "IGNORED" {
+                            RepoCategoryPill(title: "Ignored (\(ignoredCount))", isSelected: selectedCategory == "IGNORED") {
+                                selectedCategory = "IGNORED"
+                            }
                         }
                     }
                 }
@@ -138,6 +182,19 @@ public struct GitHubRepoListView: View {
                         }
                         .buttonStyle(.bordered)
                         .disabled(dataManager.isSyncingGitHub)
+                    } else if selectedCategory != "ALL" || !searchFilter.isEmpty {
+                        Button("Show All Active Repos") {
+                            selectedCategory = "ALL"
+                            searchFilter = ""
+                        }
+                        .font(.caption)
+                        .buttonStyle(.bordered)
+                    } else {
+                        Button("Browse All Forks") {
+                            selectedCategory = "ALL_FORKS"
+                        }
+                        .font(.caption)
+                        .buttonStyle(.bordered)
                     }
                     Spacer()
                 }
@@ -149,6 +206,24 @@ public struct GitHubRepoListView: View {
                     RepoRowView(repo: repo)
                         .tag(repo)
                         .padding(.vertical, 3)
+                        .contextMenu {
+                            Button("Pin to Top (100)") {
+                                Task { await dataManager.updateRepoPreference(repo: repo.repo, importance: 100, ignored: false) }
+                            }
+                            Button("High Importance (75)") {
+                                Task { await dataManager.updateRepoPreference(repo: repo.repo, importance: 75, ignored: false) }
+                            }
+                            Button("Normal Importance (50)") {
+                                Task { await dataManager.updateRepoPreference(repo: repo.repo, importance: 50) }
+                            }
+                            Button("Low Importance (25)") {
+                                Task { await dataManager.updateRepoPreference(repo: repo.repo, importance: 25) }
+                            }
+                            Divider()
+                            Button(repo.isIgnored ? "Restore to Active Repos" : "Ignore from Tailoring") {
+                                Task { await dataManager.updateRepoPreference(repo: repo.repo, ignored: !repo.isIgnored) }
+                            }
+                        }
                 }
                 .listStyle(.plain)
             }
@@ -179,26 +254,54 @@ private struct RepoRowView: View {
         return .purple
     }
 
+    private var badgeColor: Color {
+        if !repo.isFork { return .green }
+        switch (repo.pr_status ?? "").lowercased() {
+        case "merged": return .green
+        case "open": return .blue
+        case "closed", "none": return .secondary
+        default: return .purple
+        }
+    }
+
+    private var displayStars: Int {
+        if repo.isFork, let upStars = repo.upstream_stars, upStars > 0 {
+            return upStars
+        }
+        return repo.stars ?? 0
+    }
+
     var body: some View {
         HStack(spacing: 10) {
             Image(systemName: repoIcon)
                 .font(.headline)
-                .foregroundStyle(repoIconColor)
+                .foregroundStyle(repo.isIgnored ? .secondary : repoIconColor)
 
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     Text(repo.repo)
                         .font(.subheadline)
                         .fontWeight(.semibold)
+                        .foregroundStyle(repo.isIgnored ? .secondary : .primary)
                         .lineLimit(1)
 
                     Text(repo.repoBadgeTitle)
                         .font(.system(size: 8.5, weight: .semibold))
                         .padding(.horizontal, 4.5)
                         .padding(.vertical, 1.5)
-                        .background(repo.isFork ? Color.purple.opacity(0.14) : Color.green.opacity(0.14))
-                        .foregroundStyle(repo.isFork ? Color.purple : Color.green)
+                        .background(badgeColor.opacity(0.14))
+                        .foregroundStyle(badgeColor)
                         .cornerRadius(3)
+
+                    if !repo.isIgnored && repo.effectiveImportance != 50 {
+                        Text(repo.importanceLabel)
+                            .font(.system(size: 8, weight: .bold))
+                            .padding(.horizontal, 4)
+                            .padding(.vertical, 1)
+                            .background((repo.effectiveImportance >= 75 ? Color.orange : Color.secondary).opacity(0.15))
+                            .foregroundStyle(repo.effectiveImportance >= 75 ? .orange : .secondary)
+                            .cornerRadius(3)
+                    }
                 }
 
                 HStack(spacing: 6) {
@@ -221,12 +324,12 @@ private struct RepoRowView: View {
 
             Spacer()
 
-            if let stars = repo.stars, stars > 0 {
+            if displayStars > 0 {
                 HStack(spacing: 2) {
                     Image(systemName: "star.fill")
                         .font(.system(size: 8))
                         .foregroundStyle(.yellow)
-                    Text("\(stars)")
+                    Text("\(displayStars)")
                         .font(.caption2)
                 }
                 .foregroundStyle(.secondary)
@@ -250,6 +353,7 @@ private struct RepoCategoryPill: View {
                 .background(isSelected ? Color.purple : Color.secondary.opacity(0.12))
                 .foregroundStyle(isSelected ? Color.white : Color.primary)
                 .cornerRadius(5)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }
@@ -260,6 +364,7 @@ public struct GitHubRepoDetailView: View {
     public let repo: GitHubRepo?
     @ObservedObject private var dataManager = DataManager.shared
     @State private var copiedBulletIndex: Int? = nil
+    @State private var importanceDebounceTask: Task<Void, Never>? = nil
 
     public init(repo: GitHubRepo?) {
         self.repo = repo
@@ -346,9 +451,9 @@ public struct GitHubRepoDetailView: View {
 
                     Spacer()
 
-                    // Sync Commits Button
+                    // Fetch All Repos Button
                     Button(action: {
-                        Task { await dataManager.triggerGitHubScan() }
+                        Task { await dataManager.triggerGitHubScan(fetchAll: true) }
                     }) {
                         HStack(spacing: 5) {
                             if dataManager.isSyncingGitHub {
@@ -356,7 +461,7 @@ public struct GitHubRepoDetailView: View {
                             } else {
                                 Image(systemName: "arrow.triangle.2.circlepath")
                             }
-                            Text("Sync Commits")
+                            Text("Fetch All Repos")
                                 .fontWeight(.medium)
                         }
                     }
@@ -366,6 +471,76 @@ public struct GitHubRepoDetailView: View {
                 }
                 .padding(16)
                 .background(Color(NSColor.windowBackgroundColor))
+
+                Divider()
+
+                // Importance & Visibility Bar
+                HStack(spacing: 10) {
+                    Label("Importance", systemImage: "star.leadinghalf.filled")
+                        .font(.caption)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(.secondary)
+
+                    ForEach([("Pinned", 100), ("High", 75), ("Normal", 50), ("Low", 25)], id: \.1) { label, score in
+                        let imp = repo.effectiveImportance
+                        let isActive = !repo.isIgnored && (
+                            (score == 100 && imp >= 95) ||
+                            (score == 75 && imp >= 75 && imp < 95) ||
+                            (score == 50 && imp > 30 && imp < 75) ||
+                            (score == 25 && imp <= 30)
+                        )
+                        Button(label) {
+                            importanceDebounceTask?.cancel()
+                            Task { await dataManager.updateRepoPreference(repo: repo.repo, importance: score, ignored: false) }
+                        }
+                        .font(.caption2)
+                        .fontWeight(isActive ? .bold : .medium)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(isActive ? Color.orange : Color.secondary.opacity(0.12))
+                        .foregroundStyle(isActive ? Color.white : Color.primary)
+                        .cornerRadius(5)
+                        .contentShape(Rectangle())
+                        .buttonStyle(.plain)
+                    }
+
+                    Text("\(repo.effectiveImportance)/100")
+                        .font(.caption2)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+
+                    Stepper("", value: Binding(
+                        get: { repo.effectiveImportance },
+                        set: { newVal in
+                            dataManager.applyLocalRepoPreference(repo: repo.repo, importance: newVal, ignored: false)
+                            importanceDebounceTask?.cancel()
+                            let repoName = repo.repo
+                            importanceDebounceTask = Task {
+                                try? await Task.sleep(nanoseconds: 300_000_000)
+                                guard !Task.isCancelled else { return }
+                                await dataManager.updateRepoPreference(repo: repoName, importance: newVal, ignored: false)
+                            }
+                        }
+                    ), in: 0...100, step: 5)
+                    .labelsHidden()
+                    .controlSize(.small)
+
+                    Spacer()
+
+                    Button(action: {
+                        importanceDebounceTask?.cancel()
+                        Task { await dataManager.updateRepoPreference(repo: repo.repo, ignored: !repo.isIgnored) }
+                    }) {
+                        Label(repo.isIgnored ? "Restore Repo" : "Ignore Repo", systemImage: repo.isIgnored ? "eye" : "eye.slash")
+                            .font(.caption2)
+                            .fontWeight(.semibold)
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(repo.isIgnored ? .green : .red)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+                .background(Color(NSColor.controlBackgroundColor).opacity(0.6))
 
                 Divider()
 
@@ -387,6 +562,76 @@ public struct GitHubRepoDetailView: View {
                 Divider()
                 ScrollView {
                     VStack(alignment: .leading, spacing: 18) {
+                        if repo.isFork {
+                            VStack(alignment: .leading, spacing: 8) {
+                                HStack {
+                                    Label("UPSTREAM PULL REQUESTS", systemImage: "arrow.triangle.pull")
+                                        .font(.caption)
+                                        .fontWeight(.bold)
+                                        .foregroundStyle(repo.isContributedFork ? .green : .secondary)
+
+                                    Spacer()
+
+                                    if let upstream = repo.upstream_repo, !upstream.isEmpty {
+                                        Button(action: {
+                                            if let url = repo.upstream_url { dataManager.openInZen(url: url) }
+                                        }) {
+                                            HStack(spacing: 4) {
+                                                Text(upstream)
+                                                if let upStars = repo.upstream_stars, upStars > 0 {
+                                                    Text("★ \(upStars)")
+                                                }
+                                            }
+                                            .font(.caption2)
+                                        }
+                                        .buttonStyle(.link)
+                                    }
+                                }
+
+                                if let prs = repo.prs, !prs.isEmpty {
+                                    VStack(spacing: 6) {
+                                        ForEach(prs) { pr in
+                                            HStack(spacing: 8) {
+                                                Text(pr.isMerged ? "MERGED" : pr.state.uppercased())
+                                                    .font(.system(size: 9, weight: .bold))
+                                                    .padding(.horizontal, 6)
+                                                    .padding(.vertical, 2)
+                                                    .background((pr.isMerged ? Color.green : (pr.state.lowercased() == "open" ? Color.blue : Color.secondary)).opacity(0.15))
+                                                    .foregroundStyle(pr.isMerged ? .green : (pr.state.lowercased() == "open" ? .blue : .secondary))
+                                                    .cornerRadius(4)
+
+                                                Text("#\(pr.number) \(pr.title)")
+                                                    .font(.caption)
+                                                    .lineLimit(1)
+
+                                                Spacer()
+
+                                                Button("Open") {
+                                                    dataManager.openInZen(url: pr.url)
+                                                }
+                                                .font(.caption2)
+                                                .buttonStyle(.bordered)
+                                                .controlSize(.mini)
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    Text(repo.pr_status == "none"
+                                         ? "No upstream PRs found for this fork. Hidden from default resume tailoring unless pinned."
+                                         : "Upstream PR status: \(repo.pr_status ?? "unknown"). Click Fetch All Repos to refresh.")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                            .padding(12)
+                            .background(Color(NSColor.controlBackgroundColor))
+                            .cornerRadius(8)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 8)
+                                    .stroke((repo.isContributedFork ? Color.green : Color.secondary).opacity(0.2), lineWidth: 1)
+                            )
+                        }
+
                         // Extracted Google XYZ Bullets Section
                         VStack(alignment: .leading, spacing: 10) {
                             HStack {
@@ -432,6 +677,7 @@ public struct GitHubRepoDetailView: View {
                                                 Image(systemName: copiedBulletIndex == index ? "checkmark" : "doc.on.doc")
                                                     .font(.caption)
                                                     .foregroundStyle(copiedBulletIndex == index ? .green : .secondary)
+                                                    .contentShape(Rectangle())
                                             }
                                             .buttonStyle(.plain)
                                             .help("Copy bullet to clipboard")
@@ -471,6 +717,10 @@ public struct GitHubRepoDetailView: View {
                     .padding(20)
                 }
                 .background(Color(NSColor.underPageBackgroundColor))
+            }
+            .onChange(of: repo.id) { _, _ in
+                copiedBulletIndex = nil
+                importanceDebounceTask?.cancel()
             }
         } else {
             VStack(spacing: 12) {

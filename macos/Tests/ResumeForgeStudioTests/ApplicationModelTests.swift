@@ -455,4 +455,79 @@ final class ApplicationModelTests: XCTestCase {
         XCTAssertTrue(customFollowBody.contains("https://github.com/alexmorgan"))
         XCTAssertTrue(customFollowBody.contains("Engineered low-latency telemetry daemon in Rust."))
     }
+
+    func testGitHubRepoPRStatusImportanceAndIgnoredDecoding() throws {
+        let json = """
+        {
+          "status": "ok",
+          "data": {
+            "last_scanned": "2026-12-06T00:00:00",
+            "fork_filter_mode": "pr_or_merged",
+            "ignored_count": 1,
+            "contributed_forks_count": 1,
+            "projects": [
+              {
+                "repo": "example-core",
+                "url": "https://gitlab.com/example-org/example-core",
+                "is_original": false,
+                "is_fork": true,
+                "importance": 95,
+                "ignored": false,
+                "upstream_repo": "example-org/example-core",
+                "upstream_stars": 6200,
+                "pr_status": "merged",
+                "has_upstream_pr": true,
+                "prs": [
+                  {
+                    "number": 1042,
+                    "title": "Design tokens",
+                    "state": "merged",
+                    "merged": true,
+                    "url": "https://gitlab.com/example-org/example-core/-/merge_requests/1042"
+                  }
+                ]
+              },
+              {
+                "repo": "random-fork",
+                "url": "https://github.com/alexmorgan/random-fork",
+                "is_original": false,
+                "is_fork": true,
+                "importance": 50,
+                "ignored": false,
+                "pr_status": "none",
+                "has_upstream_pr": false
+              },
+              {
+                "repo": "valkyrie-rv32i-core",
+                "url": "https://github.com/alexmorgan/valkyrie-rv32i-core",
+                "is_original": true,
+                "importance": 25,
+                "ignored": true
+              }
+            ]
+          }
+        }
+        """.data(using: .utf8)!
+
+        let decoded = try JSONDecoder().decode(GitHubReposResponse.self, from: json)
+        XCTAssertEqual(decoded.data.projects.count, 3)
+
+        let gitlab = decoded.data.projects[0]
+        XCTAssertTrue(gitlab.isFork)
+        XCTAssertTrue(gitlab.isContributedFork)
+        XCTAssertFalse(gitlab.isIgnored)
+        XCTAssertEqual(gitlab.importanceLabel, "Pinned")
+        XCTAssertEqual(gitlab.repoBadgeTitle, "PR Merged")
+        XCTAssertEqual(gitlab.prs?.first?.isMerged, true)
+
+        let randomFork = decoded.data.projects[1]
+        XCTAssertTrue(randomFork.isFork)
+        XCTAssertFalse(randomFork.isContributedFork)
+        XCTAssertEqual(randomFork.repoBadgeTitle, "Fork (No PR)")
+
+        let ignoredRepo = decoded.data.projects[2]
+        XCTAssertFalse(ignoredRepo.isFork)
+        XCTAssertTrue(ignoredRepo.isIgnored)
+        XCTAssertEqual(ignoredRepo.importanceLabel, "Low")
+    }
 }

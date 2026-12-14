@@ -97,6 +97,10 @@ struct InboxEmailCard: View {
         }
     }
 
+    private var isSelected: Bool {
+        dataManager.selectedInboxEmail?.id == email.id
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .top) {
@@ -144,7 +148,8 @@ struct InboxEmailCard: View {
 
                 Spacer()
 
-                if let appId = email.app_id, let matched = dataManager.applications.first(where: { $0.id == appId || $0.company.lowercased() == email.company.lowercased() }) {
+                if let matched = email.app_id.flatMap({ id in dataManager.applications.first(where: { $0.id == id }) })
+                    ?? dataManager.applications.first(where: { $0.company.lowercased() == email.company.lowercased() }) {
                     Button(action: {
                         dataManager.selectedFilter = "ALL"
                         dataManager.selectedCategory = "ALL"
@@ -165,11 +170,148 @@ struct InboxEmailCard: View {
             }
         }
         .padding(12)
-        .background(Color(NSColor.controlBackgroundColor))
+        .background(isSelected ? Color.blue.opacity(0.08) : Color(NSColor.controlBackgroundColor))
         .cornerRadius(8)
         .overlay(
             RoundedRectangle(cornerRadius: 8)
-                .stroke(Color.secondary.opacity(0.15), lineWidth: 1)
+                .stroke(isSelected ? Color.blue.opacity(0.6) : Color.secondary.opacity(0.15), lineWidth: isSelected ? 1.5 : 1)
         )
+        .contentShape(Rectangle())
+        .onTapGesture {
+            dataManager.selectedInboxEmail = email
+        }
+    }
+}
+
+public struct InboxEmailDetailView: View {
+    public let email: InboxEmail?
+    @ObservedObject private var dataManager = DataManager.shared
+
+    public init(email: InboxEmail?) {
+        self.email = email
+    }
+
+    private func statusColor(_ status: String) -> Color {
+        switch status.uppercased() {
+        case "DISCOVERED": return .blue
+        case "APPLIED": return .purple
+        case "OA_PENDING": return .orange
+        case "INTERVIEWING": return .green
+        case "OFFER": return .yellow
+        case "REJECTED": return .red
+        default: return .secondary
+        }
+    }
+
+    public var body: some View {
+        if let email = email {
+            VStack(spacing: 0) {
+                HStack(alignment: .top, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 8) {
+                            Text(email.status.replacingOccurrences(of: "_", with: " "))
+                                .font(.caption)
+                                .fontWeight(.bold)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(statusColor(email.status).opacity(0.15))
+                                .foregroundStyle(statusColor(email.status))
+                                .cornerRadius(4)
+
+                            Text(email.company)
+                                .font(.title2)
+                                .fontWeight(.bold)
+
+                            Spacer()
+
+                            Text(email.date)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+
+                        Text(email.subject)
+                            .font(.headline)
+                            .textSelection(.enabled)
+
+                        HStack(spacing: 10) {
+                            Label(email.sender, systemImage: "paperplane")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .textSelection(.enabled)
+
+                            if let reason = email.reason, !reason.isEmpty {
+                                Text("•")
+                                    .foregroundStyle(.secondary)
+                                Text(reason)
+                                    .font(.caption)
+                                    .foregroundStyle(statusColor(email.status))
+                            }
+                        }
+                    }
+                }
+                .padding(16)
+                .background(Color(NSColor.windowBackgroundColor))
+
+                Divider()
+
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) {
+                        if let bodyText = email.body_preview, !bodyText.isEmpty {
+                            Text(bodyText)
+                                .font(.body)
+                                .lineSpacing(4)
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(16)
+                                .background(Color(NSColor.controlBackgroundColor))
+                                .cornerRadius(8)
+                        } else {
+                            Text("Email body preview unavailable. Click 'Refresh Feed' in Thunderbird Inbound Stream to extract email content.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .padding(16)
+                        }
+
+                        if let matched = email.app_id.flatMap({ id in dataManager.applications.first(where: { $0.id == id }) })
+                            ?? dataManager.applications.first(where: { $0.company.lowercased() == email.company.lowercased() }) {
+                            HStack {
+                                Text("Linked Application: \(matched.role) (\(matched.status))")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                Spacer()
+                                Button("Open in Applications") {
+                                    dataManager.selectedFilter = "ALL"
+                                    dataManager.selectedCategory = "ALL"
+                                    dataManager.searchText = ""
+                                    dataManager.selectApplication(matched)
+                                    dataManager.selectedTab = "APPLICATIONS"
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                            }
+                            .padding(.top, 4)
+                        }
+                    }
+                    .padding(16)
+                }
+                .background(Color(NSColor.underPageBackgroundColor))
+            }
+        } else {
+            VStack(spacing: 12) {
+                Image(systemName: "envelope.open")
+                    .font(.system(size: 48))
+                    .foregroundStyle(.secondary)
+                Text("Select an Email to Read")
+                    .font(.headline)
+                    .foregroundStyle(.secondary)
+                Text("Inbound confirmations, rejections, and OA invitations from Thunderbird appear here without needing a PDF.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 320)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color(NSColor.underPageBackgroundColor))
+        }
     }
 }

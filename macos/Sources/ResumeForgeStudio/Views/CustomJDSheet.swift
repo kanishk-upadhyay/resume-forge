@@ -59,6 +59,7 @@ public struct CustomJDSheet: View {
                         .foregroundStyle(.secondary)
                 }
                 .buttonStyle(.plain)
+                .contentShape(Rectangle())
             }
 
             // Domain Presets
@@ -84,6 +85,7 @@ public struct CustomJDSheet: View {
                             .background(selectedPreset == p.id ? Color.accentColor.opacity(0.2) : Color.secondary.opacity(0.1))
                             .foregroundStyle(selectedPreset == p.id ? Color.accentColor : Color.primary)
                             .cornerRadius(6)
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                     }
@@ -120,13 +122,20 @@ public struct CustomJDSheet: View {
 
                 Button(action: {
                     Task {
-                        await dataManager.updateJobDescription(app: application, jd: jdText)
-                        isPresented = false
+                        let ok = await dataManager.updateJobDescription(app: application, jd: jdText)
+                        if ok {
+                            isPresented = false
+                        }
                     }
                 }) {
                     HStack(spacing: 6) {
-                        Image(systemName: "sparkles")
-                        Text("⚡ Apply & Boost ATS Score")
+                        if dataManager.isTailoring {
+                            ProgressView()
+                                .controlSize(.small)
+                        } else {
+                            Image(systemName: "sparkles")
+                        }
+                        Text(dataManager.isTailoring ? "Tailoring..." : "⚡ Apply & Boost ATS Score")
                     }
                     .fontWeight(.semibold)
                     .padding(.horizontal, 12)
@@ -134,7 +143,7 @@ public struct CustomJDSheet: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.defaultAction)
-                .disabled(jdText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(jdText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || dataManager.isTailoring)
             }
         }
         .padding(20)

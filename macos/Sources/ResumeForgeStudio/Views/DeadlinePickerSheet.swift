@@ -34,6 +34,7 @@ public struct DeadlinePickerSheet: View {
                     Image(systemName: "xmark.circle.fill")
                         .foregroundStyle(.secondary)
                         .font(.title3)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             }
@@ -58,7 +59,6 @@ public struct DeadlinePickerSheet: View {
             DatePicker(
                 "Deadline Date & Time:",
                 selection: $selectedDate,
-                in: Date()...,
                 displayedComponents: [.date, .hourAndMinute]
             )
             .datePickerStyle(.graphical)
@@ -123,25 +123,31 @@ public struct DeadlinePickerSheet: View {
     private func saveDeadline() {
         isSaving = true
         let df = DateFormatter()
-        df.dateFormat = "yyyy-MM-dd"
+        df.dateFormat = "yyyy-MM-dd'T'HH:mm:ss"
         let dateStr = df.string(from: selectedDate)
 
         Task {
             // 1. Save in SQLite / REST API
-            await dataManager.setDeadline(app: application, dateString: dateStr, isOA: isOA)
+            let saved = await dataManager.setDeadline(app: application, dateString: dateStr, isOA: isOA)
 
             // 2. Sync to Apple Calendar
-            if syncToAppleCalendar {
-                _ = try? await calendarManager.addToAppleCalendar(application: application, deadlineDate: selectedDate, isOA: isOA)
+            if saved && syncToAppleCalendar {
+                do {
+                    _ = try await calendarManager.addToAppleCalendar(application: application, deadlineDate: selectedDate, isOA: isOA)
+                } catch {
+                    dataManager.errorMessage = "Apple Calendar sync failed: \(error.localizedDescription)"
+                }
             }
 
             // 3. Open in Google Calendar
-            if openGoogleCalendar {
+            if saved && openGoogleCalendar {
                 calendarManager.openInGoogleCalendar(application: application, deadlineDate: selectedDate, isOA: isOA)
             }
 
             isSaving = false
-            isPresented = false
+            if saved {
+                isPresented = false
+            }
         }
     }
 }

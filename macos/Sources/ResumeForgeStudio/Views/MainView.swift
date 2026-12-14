@@ -2,6 +2,7 @@ import SwiftUI
 
 public struct MainView: View {
     @ObservedObject private var dataManager = DataManager.shared
+    @State private var showingAutomationSheet = false
 
     public init() {}
 
@@ -19,6 +20,8 @@ public struct MainView: View {
         } detail: {
             if dataManager.selectedTab == "GITHUB" {
                 GitHubRepoDetailView(repo: dataManager.selectedRepo)
+            } else if dataManager.selectedTab == "INBOX" {
+                InboxEmailDetailView(email: dataManager.selectedInboxEmail)
             } else {
                 ApplicationDetailView(app: dataManager.selectedApp)
             }
@@ -35,7 +38,15 @@ public struct MainView: View {
                 }) {
                     Label("Refresh", systemImage: "arrow.clockwise")
                 }
+                .keyboardShortcut("r", modifiers: .command)
                 .help("Sync ledger, inbox stream, and repositories (⌘R)")
+            }
+
+            ToolbarItem(placement: .automatic) {
+                Button(action: { showingAutomationSheet = true }) {
+                    Label("Q&A & Sources", systemImage: "slider.horizontal.2.rectangle.and.arrow.triangle.2.circlepath")
+                }
+                .help("Manage Browser Autofill Q&A Bank and Job Boards")
             }
 
             if dataManager.selectedTab == "APPLICATIONS" {
@@ -52,6 +63,9 @@ public struct MainView: View {
                     .help("Toggle ATS Match Inspector (⌘I)")
                 }
             }
+        }
+        .sheet(isPresented: $showingAutomationSheet) {
+            AutomationSettingsSheet(isPresented: $showingAutomationSheet)
         }
     }
 }

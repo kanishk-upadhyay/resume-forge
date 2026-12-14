@@ -143,6 +143,22 @@ public struct ResumeDiffSheet: View {
                     .padding(16)
                 }
                 .background(Color(NSColor.underPageBackgroundColor))
+            } else if diff == nil && selectedViewMode == 0 {
+                VStack(spacing: 12) {
+                    Image(systemName: "doc.text.magnifyingglass")
+                        .font(.system(size: 36))
+                        .foregroundStyle(.secondary)
+                    Text("Diff Preview Unavailable")
+                        .font(.headline)
+                        .foregroundStyle(.secondary)
+                    Text("Ensure the local tracker daemon (:5999) is online and a job description is available.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: 360)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color(NSColor.underPageBackgroundColor))
             } else {
                 // Visual AST Diff View
                 ScrollView {
@@ -246,7 +262,7 @@ public struct ResumeDiffSheet: View {
                                             .foregroundStyle(.secondary)
 
                                         FlowLayoutView(spacing: 6) {
-                                            ForEach(skillsAdded[cat] ?? [], id: \.self) { kw in
+                                            ForEach(Array((skillsAdded[cat] ?? []).enumerated()), id: \.offset) { _, kw in
                                                 HStack(spacing: 4) {
                                                     Image(systemName: "plus.circle.fill")
                                                         .font(.caption2)
@@ -303,7 +319,8 @@ public struct ResumeDiffSheet: View {
                                             }
 
                                             if let bullets = p.bullets {
-                                                ForEach(bullets.filter { $0.status == "added" || $0.status == "modified" }, id: \.new) { b in
+                                                let filtered = bullets.filter { $0.status == "added" || $0.status == "modified" }
+                                                ForEach(Array(filtered.enumerated()), id: \.offset) { _, b in
                                                     if let newText = b.new {
                                                         Text("• \(newText)")
                                                             .font(.caption)
@@ -366,7 +383,8 @@ public struct ResumeDiffSheet: View {
                                             }
 
                                             if let bullets = o.bullets {
-                                                ForEach(bullets.filter { $0.status == "added" || $0.status == "modified" }, id: \.new) { b in
+                                                let filtered = bullets.filter { $0.status == "added" || $0.status == "modified" }
+                                                ForEach(Array(filtered.enumerated()), id: \.offset) { _, b in
                                                     if let newText = b.new {
                                                         Text("• \(newText)")
                                                             .font(.caption)
@@ -412,7 +430,8 @@ public struct ResumeDiffSheet: View {
                                             .fontWeight(.bold)
 
                                         if let bullets = w.bullets {
-                                            ForEach(bullets.filter { $0.status == "modified" }, id: \.old) { b in
+                                            let filtered = bullets.filter { $0.status == "modified" }
+                                            ForEach(Array(filtered.enumerated()), id: \.offset) { _, b in
                                                 VStack(alignment: .leading, spacing: 3) {
                                                     if let oldT = b.old {
                                                         Text("- \(oldT)")
@@ -503,7 +522,7 @@ public struct ResumeDiffSheet: View {
     }
 }
 
-// Simple dynamic flow layout for tags
+// True wrapping flow layout for tags & chips (avoids nested horizontal ScrollView hit-test bugs)
 public struct FlowLayoutView<Content: View>: View {
     public let spacing: CGFloat
     public let content: () -> Content
@@ -514,10 +533,51 @@ public struct FlowLayoutView<Content: View>: View {
     }
 
     public var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: spacing) {
-                content()
+        _WrappingFlowLayout(spacing: spacing) {
+            content()
+        }
+    }
+}
+
+private struct _WrappingFlowLayout: Layout {
+    let spacing: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxWidth = proposal.width ?? .infinity
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var rowHeight: CGFloat = 0
+        var totalWidth: CGFloat = 0
+
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if x > 0 && x + size.width > maxWidth {
+                x = 0
+                y += rowHeight + spacing
+                rowHeight = 0
             }
+            x += size.width + spacing
+            rowHeight = max(rowHeight, size.height)
+            totalWidth = max(totalWidth, min(maxWidth, x - spacing))
+        }
+        return CGSize(width: proposal.width ?? totalWidth, height: y + rowHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX
+        var y = bounds.minY
+        var rowHeight: CGFloat = 0
+
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if x > bounds.minX && x + size.width > bounds.maxX {
+                x = bounds.minX
+                y += rowHeight + spacing
+                rowHeight = 0
+            }
+            subview.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
+            x += size.width + spacing
+            rowHeight = max(rowHeight, size.height)
         }
     }
 }

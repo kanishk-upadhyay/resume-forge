@@ -2,7 +2,6 @@ import SwiftUI
 
 public struct ApplicationListView: View {
     @ObservedObject private var dataManager = DataManager.shared
-    @State private var showingDeadlineSheet = false
     @State private var targetAppForDeadline: Application?
 
     public var body: some View {
@@ -19,6 +18,7 @@ public struct ApplicationListView: View {
                             .foregroundStyle(.secondary)
                     }
                     .buttonStyle(.plain)
+                    .contentShape(Rectangle())
                 }
             }
             .padding(8)
@@ -50,7 +50,6 @@ public struct ApplicationListView: View {
                 )) { app in
                     ApplicationRow(app: app, onSetDeadline: {
                         targetAppForDeadline = app
-                        showingDeadlineSheet = true
                     })
                     .tag(app)
                     .padding(.vertical, 4)
@@ -60,7 +59,13 @@ public struct ApplicationListView: View {
         }
         .frame(minWidth: 320, idealWidth: 360)
         .sheet(item: $targetAppForDeadline) { app in
-            DeadlinePickerSheet(application: app, isPresented: $showingDeadlineSheet)
+            DeadlinePickerSheet(
+                application: app,
+                isPresented: Binding(
+                    get: { targetAppForDeadline != nil },
+                    set: { if !$0 { targetAppForDeadline = nil } }
+                )
+            )
         }
     }
 }
@@ -164,8 +169,10 @@ private struct ApplicationRow: View {
                         }
                         .font(.system(size: 10))
                         .foregroundStyle(.secondary)
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .contentShape(Rectangle())
                 }
             }
         }

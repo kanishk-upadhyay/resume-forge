@@ -15,6 +15,12 @@ public struct Application: Identifiable, Codable, Hashable {
     public var oa_deadline: String?
     public var deadline: String?
     public var resume_used: String?
+    public var tailoring_fingerprint: String?
+    public var resume_fingerprint: String?
+    public var resume_status: String?
+    public var resume_page_count: Int?
+    public var resume_compilation_status: String?
+    public var resume_compiled_at: String?
     public var notes: String?
     public var job_description: String?
     public var custom_keywords: String?
@@ -33,6 +39,12 @@ public struct Application: Identifiable, Codable, Hashable {
         oa_deadline: String? = nil,
         deadline: String? = nil,
         resume_used: String? = nil,
+        tailoring_fingerprint: String? = nil,
+        resume_fingerprint: String? = nil,
+        resume_status: String? = nil,
+        resume_page_count: Int? = nil,
+        resume_compilation_status: String? = nil,
+        resume_compiled_at: String? = nil,
         notes: String? = nil,
         job_description: String? = nil,
         custom_keywords: String? = nil
@@ -50,6 +62,12 @@ public struct Application: Identifiable, Codable, Hashable {
         self.oa_deadline = oa_deadline
         self.deadline = deadline
         self.resume_used = resume_used
+        self.tailoring_fingerprint = tailoring_fingerprint
+        self.resume_fingerprint = resume_fingerprint
+        self.resume_status = resume_status
+        self.resume_page_count = resume_page_count
+        self.resume_compilation_status = resume_compilation_status
+        self.resume_compiled_at = resume_compiled_at
         self.notes = notes
         self.job_description = job_description
         self.custom_keywords = custom_keywords
@@ -186,6 +204,24 @@ public struct Application: Identifiable, Codable, Hashable {
         case "REJECTED": return .red
         case "EXPIRED": return .gray
         default: return .secondary
+        }
+    }
+
+    public var isResumeStale: Bool {
+        resume_status?.lowercased() == "stale"
+    }
+
+    public var isResumeFresh: Bool {
+        resume_status?.lowercased() == "fresh"
+    }
+
+    public var resumeStatusLabel: String {
+        switch resume_status?.lowercased() {
+        case "fresh": return "Fresh"
+        case "stale": return "Stale — retouch required"
+        case "missing": return "Missing"
+        default:
+            return (resume_used?.isEmpty == false) ? "Status unknown" : "Not compiled"
         }
     }
 
@@ -331,20 +367,63 @@ public struct ATSPillars: Codable, Hashable {
     }
 }
 
+public struct TailoringTraceItem: Codable, Hashable {
+    public let repo: String
+    public let selected: Bool
+    public let rank: Int
+    public let score: Int
+    public let jd_overlap: Int
+}
+
+public struct TailoringTrace: Codable, Hashable {
+    public let domain: String?
+    public let domain_scores: [String: Int]?
+    public let projects: [TailoringTraceItem]?
+    public let open_source: [TailoringTraceItem]?
+}
+
 public struct ATSResult: Codable {
     public let score: Int
     public let match_rate_percent: Int
     public let pillars: ATSPillars?
     public let page_budget_percent: Int?
     public let page_status: String?
-    public let matched_keywords: [String]?
-    public let missing_keywords: [String]?
+    public var matched_keywords: [String]?
+    public let unverified_matched_keywords: [String]?
+    public var missing_keywords: [String]?
+    public var required_missing: [String]?
+    public var preferred_missing: [String]?
+    public let semantic_similarity_percent: Int?
+    public let cliches_detected: [String]?
+    public let pdf_parse_verified: Bool?
+    public let pdf_extraction_warnings: [String]?
     public let strengths: [String]?
     public let suggestions: [String]?
     public let tailored_projects: [String]?
     public let tailored_open_source: [String]?
+    public let tailoring_trace: TailoringTrace?
+    public let tailoring_fingerprint: String?
+    public let resume_fingerprint: String?
+    public var resume_status: String?
+    public let resume_page_count: Int?
+    public let resume_compilation_status: String?
     public let compilation_time_ms: Int?
     public let job_description: String?
+    public let jd_evaluated: Bool?
+    public var custom_keywords: [String]?
+}
+
+public struct GitHubPR: Identifiable, Codable, Hashable {
+    public var id: String { "\(number)-\(url)" }
+    public let number: Int
+    public let title: String
+    public let state: String
+    public let merged: Bool?
+    public let url: String
+
+    public var isMerged: Bool {
+        return (merged ?? false) || state.lowercased() == "merged"
+    }
 }
 
 public struct GitHubRepo: Identifiable, Codable, Hashable {
@@ -352,19 +431,61 @@ public struct GitHubRepo: Identifiable, Codable, Hashable {
     public let repo: String
     public let url: String
     public let is_original: Bool?
+    public let is_fork: Bool?
     public let category: String?
     public let primary_language: String?
     public let topics: [String]?
     public let stars: Int?
+    public var importance: Int?
+    public var ignored: Bool?
+    public let upstream_repo: String?
+    public let upstream_url: String?
+    public let upstream_stars: Int?
+    public let pr_status: String?
+    public let has_upstream_pr: Bool?
+    public let prs: [GitHubPR]?
     public let ats_bullets: [String]?
     public let last_pushed: String?
 
     public var isFork: Bool {
-        return !(is_original ?? true)
+        return is_fork ?? !(is_original ?? true)
+    }
+
+    public var effectiveImportance: Int {
+        return importance ?? 50
+    }
+
+    public var isIgnored: Bool {
+        return ignored ?? false
+    }
+
+    public var isContributedFork: Bool {
+        guard isFork else { return false }
+        if let hasPR = has_upstream_pr {
+            return hasPR
+        }
+        let status = (pr_status ?? "").lowercased()
+        return status == "merged" || status == "open"
+    }
+
+    public var importanceLabel: String {
+        let imp = effectiveImportance
+        if imp >= 95 { return "Pinned" }
+        if imp >= 75 { return "High" }
+        if imp <= 30 { return "Low" }
+        return "Normal"
     }
 
     public var repoBadgeTitle: String {
-        return isFork ? "FOSS Fork" : "Original"
+        if !isFork { return "Original" }
+        let status = (pr_status ?? "").lowercased()
+        switch status {
+        case "merged": return "PR Merged"
+        case "open": return "PR Open"
+        case "closed": return "PR Closed"
+        case "none": return "Fork (No PR)"
+        default: return "FOSS Fork"
+        }
     }
 }
 
@@ -372,6 +493,9 @@ public struct GitHubReposData: Codable {
     public let last_scanned: String?
     public let username: String?
     public let total_projects: Int?
+    public let fork_filter_mode: String?
+    public let ignored_count: Int?
+    public let contributed_forks_count: Int?
     public let projects: [GitHubRepo]
 }
 
@@ -389,6 +513,7 @@ public struct InboxEmail: Identifiable, Codable, Hashable {
     public let sender: String
     public let date: String
     public let reason: String?
+    public let body_preview: String?
 }
 
 // MARK: - Structural Resume Diff Models
@@ -444,4 +569,12 @@ public struct ResumeDiffResponse: Codable {
     public let diff: ResumeDiffData?
     public let terminal: String?
     public let message: String?
+}
+
+public struct QAAnswer: Identifiable, Codable, Hashable {
+    public var id: String { question_key }
+    public let question_key: String
+    public let pattern: String
+    public let answer: String
+    public let category: String?
 }

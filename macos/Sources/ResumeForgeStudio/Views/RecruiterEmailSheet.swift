@@ -51,6 +51,7 @@ public struct RecruiterEmailSheet: View {
                         .foregroundStyle(.secondary)
                 }
                 .buttonStyle(.plain)
+                .contentShape(Rectangle())
             }
 
             Divider()
@@ -93,6 +94,11 @@ public struct RecruiterEmailSheet: View {
                 HStack(spacing: 8) {
                     TextField("recruiter@\(application.company.lowercased().filter { $0.isLetter }).com or leave blank", text: $recipientEmail)
                         .textFieldStyle(.roundedBorder)
+                        .onChange(of: recipientEmail) { _, val in
+                            if val != application.guessedCareerEmail {
+                                isGuessApplied = false
+                            }
+                        }
 
                     if !application.hasVerifiedContactEmail {
                         Button(action: {

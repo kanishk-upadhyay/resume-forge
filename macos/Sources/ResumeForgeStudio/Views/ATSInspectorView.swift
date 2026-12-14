@@ -5,6 +5,7 @@ public struct ATSInspectorView: View {
     @ObservedObject private var dataManager = DataManager.shared
     @State private var showingJDSheet = false
     @State private var showingDiffSheet = false
+    @State private var newKeywordInput = ""
 
     public init(app: Application) {
         self.app = app
@@ -12,6 +13,16 @@ public struct ATSInspectorView: View {
 
     private var atsResult: ATSResult? {
         dataManager.currentATSResult
+    }
+
+    private var activeCustomKeywords: [String] {
+        if let sel = dataManager.selectedApp, sel.id == app.id {
+            return sel.customKeywordsList
+        }
+        if let kws = atsResult?.custom_keywords {
+            return kws
+        }
+        return app.customKeywordsList
     }
 
     private var matchScore: Int? {
@@ -57,6 +68,7 @@ public struct ATSInspectorView: View {
                             Image(systemName: "xmark")
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                     }
@@ -187,9 +199,11 @@ public struct ATSInspectorView: View {
                                         .font(.caption2)
                                         .foregroundStyle(.secondary)
                                 }
-                                Text(atsResult?.page_status ?? "Pending Audit")
+                                Text(atsResult?.jd_evaluated == false
+                                    ? "JD not evaluated"
+                                    : (atsResult?.page_status ?? "Pending Audit"))
                                     .font(.caption2)
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(atsResult?.jd_evaluated == false ? .orange : .secondary)
                                     .lineLimit(1)
                             }
                         }
@@ -197,10 +211,38 @@ public struct ATSInspectorView: View {
                         Spacer()
                     }
 
-                    // 2. Primary Action Cluster
+                    // 2. Primary Action Cluster: Resume Format Picker & Auto-Tailor + Compile
                     VStack(spacing: 8) {
+                        HStack {
+                            Label("Format", systemImage: "doc.richtext")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Picker("Format", selection: $dataManager.selectedTemplate) {
+                                Text("CERN (Default)").tag("cern")
+                                Text("Jake's Resume").tag("jakes")
+                                Text("Harvard Classic").tag("harvard")
+                                Text("Minimalist").tag("minimalist")
+                                Text("Quant").tag("quant")
+                                Text("Awesome CV").tag("awesome")
+                                Text("Academic CV").tag("academic")
+                            }
+                            .pickerStyle(.menu)
+                            .labelsHidden()
+                            .controlSize(.small)
+                            .disabled(dataManager.isTailoring)
+                            .onChange(of: dataManager.selectedTemplate) { _, newTemplate in
+                                if let pdf = app.resume_used, !pdf.isEmpty, FileManager.default.fileExists(atPath: pdf) {
+                                    Task { await dataManager.autoTailor(for: app, template: newTemplate) }
+                                } else {
+                                    dataManager.needsRecompile = true
+                                }
+                            }
+                        }
+
+                        let isStale = dataManager.needsRecompile || atsResult?.resume_status == "stale"
                         Button(action: {
-                            Task { await dataManager.autoTailor(for: app) }
+                            Task { await dataManager.autoTailor(for: app, template: dataManager.selectedTemplate) }
                         }) {
                             HStack(spacing: 6) {
                                 if dataManager.isTailoring {
@@ -208,7 +250,7 @@ public struct ATSInspectorView: View {
                                     Text("Tailoring & Compiling...")
                                 } else {
                                     Image(systemName: "slider.horizontal.3")
-                                    Text("Tailor & Compile")
+                                    Text(isStale ? "Recompile PDF (\(dataManager.selectedTemplate))" : "Tailor & Compile")
                                         .fontWeight(.semibold)
                                 }
                             }
@@ -216,9 +258,9 @@ public struct ATSInspectorView: View {
                             .padding(.vertical, 6)
                         }
                         .buttonStyle(.borderedProminent)
-                        .tint(.accentColor)
+                        .tint(isStale ? .orange : .accentColor)
                         .disabled(dataManager.isTailoring)
-                        .help("Align GitHub projects, inject missing skills, and compile a 1-page PDF")
+                        .help("Align GitHub projects, inject missing skills, and compile a 1-page PDF using the selected format")
 
                         HStack(spacing: 8) {
                             Button(action: {
@@ -287,7 +329,9 @@ public struct ATSInspectorView: View {
                 .cornerRadius(8)
 
                 // 4. Missing Keywords (Interactive 1-Click Injection Chips)
-                if let missing = atsResult?.missing_keywords, !missing.isEmpty {
+                if atsResult?.jd_evaluated != false,
+                   let missing = atsResult?.missing_keywords,
+                   !missing.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
                         HStack {
                             Text("MISSING COMPETENCIES (\(missing.count))")
@@ -300,27 +344,50 @@ public struct ATSInspectorView: View {
                                 .foregroundStyle(.secondary)
                         }
 
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 95), spacing: 6)], spacing: 6) {
-                            ForEach(missing, id: \.self) { kw in
+                        FlowLayoutView(spacing: 6) {
+                            let reqSet = Set(atsResult?.required_missing ?? [])
+                            let prefSet = Set(atsResult?.preferred_missing ?? [])
+                            ForEach(Array(missing.enumerated()), id: \.offset) { _, kw in
+                                let isPending = dataManager.mutatingKeywords.contains(kw)
+                                let isReq = reqSet.contains(kw)
+                                let isPref = prefSet.contains(kw) && !isReq
+                                let chipColor: Color = isReq ? .red : (isPref ? .secondary : .orange)
                                 Button(action: {
                                     Task { await dataManager.injectKeyword(app: app, keyword: kw) }
                                 }) {
-                                    HStack(spacing: 3) {
-                                        Image(systemName: "plus")
-                                            .font(.system(size: 8, weight: .bold))
+                                    HStack(spacing: 4) {
+                                        if isPending {
+                                            ProgressView().controlSize(.mini)
+                                        } else {
+                                            Image(systemName: "plus")
+                                                .font(.system(size: 8, weight: .bold))
+                                        }
                                         Text(kw)
-                                            .font(.system(size: 10, weight: .medium))
+                                            .font(.system(size: 10.5, weight: .medium))
                                             .lineLimit(1)
+                                        if isReq {
+                                            Text("REQ")
+                                                .font(.system(size: 7.5, weight: .bold))
+                                                .padding(.horizontal, 3)
+                                                .background(Color.red.opacity(0.18))
+                                                .cornerRadius(3)
+                                        } else if isPref {
+                                            Text("NICE")
+                                                .font(.system(size: 7.5, weight: .bold))
+                                                .padding(.horizontal, 3)
+                                                .background(Color.secondary.opacity(0.18))
+                                                .cornerRadius(3)
+                                        }
                                     }
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 3.5)
-                                    .frame(maxWidth: .infinity)
-                                    .background(Color.orange.opacity(0.14))
-                                    .foregroundStyle(.orange)
-                                    .cornerRadius(5)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 4)
+                                    .background(chipColor.opacity(isPending ? 0.25 : 0.14))
+                                    .foregroundStyle(chipColor)
+                                    .cornerRadius(6)
                                 }
-                                .buttonStyle(.plain)
-                                .help("Inject '\(kw)' into skills and recompile tailored PDF")
+                                .buttonStyle(ChipButtonStyle())
+                                .disabled(isPending)
+                                .help(isReq ? "Required skill missing — click to stage '\(kw)'" : "Stage '\(kw)' into skills and update ATS match immediately")
                             }
                         }
                     }
@@ -329,49 +396,77 @@ public struct ATSInspectorView: View {
                     .cornerRadius(8)
                 }
 
-                // 5. Custom Injected Keywords (Removable)
-                if !app.customKeywordsList.isEmpty {
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack {
-                            Text("CUSTOM KEYWORDS (\(app.customKeywordsList.count))")
-                                .font(.caption2)
-                                .fontWeight(.bold)
-                                .foregroundStyle(.blue)
-                            Spacer()
+                // 5. Custom Injected Keywords (Add & Remove)
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text("CUSTOM KEYWORDS (\(activeCustomKeywords.count))")
+                            .font(.caption2)
+                            .fontWeight(.bold)
+                            .foregroundStyle(.blue)
+                        Spacer()
+                        if !activeCustomKeywords.isEmpty {
                             Text("Click × to remove")
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
                         }
+                    }
 
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 95), spacing: 6)], spacing: 6) {
-                            ForEach(app.customKeywordsList, id: \.self) { kw in
+                    HStack(spacing: 6) {
+                        TextField("Add custom skill (e.g. gRPC, Go)...", text: $newKeywordInput)
+                            .textFieldStyle(.roundedBorder)
+                            .font(.caption)
+                            .onSubmit {
+                                let kw = newKeywordInput.trimmingCharacters(in: .whitespacesAndNewlines)
+                                guard !kw.isEmpty else { return }
+                                newKeywordInput = ""
+                                Task { await dataManager.injectKeyword(app: app, keyword: kw) }
+                            }
+                        Button("Add") {
+                            let kw = newKeywordInput.trimmingCharacters(in: .whitespacesAndNewlines)
+                            guard !kw.isEmpty else { return }
+                            newKeywordInput = ""
+                            Task { await dataManager.injectKeyword(app: app, keyword: kw) }
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .contentShape(Rectangle())
+                        .disabled(newKeywordInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+
+                    if !activeCustomKeywords.isEmpty {
+                        FlowLayoutView(spacing: 6) {
+                            ForEach(Array(activeCustomKeywords.enumerated()), id: \.offset) { _, kw in
+                                let isPending = dataManager.mutatingKeywords.contains(kw)
                                 Button(action: {
                                     Task { await dataManager.removeKeyword(app: app, keyword: kw) }
                                 }) {
-                                    HStack(spacing: 4) {
+                                    HStack(spacing: 5) {
                                         Text(kw)
-                                            .font(.system(size: 10, weight: .medium))
+                                            .font(.system(size: 10.5, weight: .medium))
                                             .lineLimit(1)
-                                        Spacer(minLength: 2)
-                                        Image(systemName: "xmark")
-                                            .font(.system(size: 8, weight: .bold))
+                                        if isPending {
+                                            ProgressView().controlSize(.mini)
+                                        } else {
+                                            Image(systemName: "xmark")
+                                                .font(.system(size: 8, weight: .bold))
+                                        }
                                     }
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 3.5)
-                                    .frame(maxWidth: .infinity)
-                                    .background(Color.blue.opacity(0.12))
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 4)
+                                    .background(Color.blue.opacity(isPending ? 0.24 : 0.14))
                                     .foregroundStyle(.blue)
-                                    .cornerRadius(5)
+                                    .cornerRadius(6)
                                 }
-                                .buttonStyle(.plain)
-                                .help("Remove '\(kw)' and recompile tailored PDF")
+                                .buttonStyle(ChipButtonStyle())
+                                .disabled(isPending)
+                                .help("Remove '\(kw)' and update ATS match immediately")
                             }
                         }
                     }
-                    .padding(12)
-                    .background(Color(NSColor.controlBackgroundColor).opacity(0.6))
-                    .cornerRadius(8)
                 }
+                .padding(12)
+                .background(Color(NSColor.controlBackgroundColor).opacity(0.6))
+                .cornerRadius(8)
 
                 // 6. Matched Keywords (Read-Only Badges)
                 if let matched = atsResult?.matched_keywords, !matched.isEmpty {
@@ -382,7 +477,7 @@ public struct ATSInspectorView: View {
                             .foregroundStyle(.green)
 
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 90), spacing: 6)], spacing: 6) {
-                            ForEach(matched, id: \.self) { kw in
+                            ForEach(Array(matched.enumerated()), id: \.offset) { _, kw in
                                 HStack(spacing: 3) {
                                     Image(systemName: "checkmark")
                                         .font(.system(size: 8, weight: .bold))
@@ -404,7 +499,59 @@ public struct ATSInspectorView: View {
                     .cornerRadius(8)
                 }
 
-                // 6. Tailored Original Projects
+                // 6. Tailoring Trace
+                if let trace = atsResult?.tailoring_trace {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Text("TAILORING TRACE")
+                                .font(.caption2)
+                                .fontWeight(.bold)
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            if let domain = trace.domain {
+                                Text(domain.uppercased())
+                                    .font(.caption2)
+                                    .fontWeight(.bold)
+                                    .foregroundStyle(.purple)
+                            }
+                        }
+
+                        ForEach((trace.projects ?? []).filter(\.selected).prefix(3), id: \.repo) { item in
+                            HStack(spacing: 6) {
+                                Image(systemName: "folder.fill")
+                                    .font(.caption2)
+                                    .foregroundStyle(.blue)
+                                Text(item.repo)
+                                    .font(.caption)
+                                    .fontWeight(.medium)
+                                Spacer()
+                                Text("Rank \(item.rank) · JD \(item.jd_overlap) · Score \(item.score)")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+
+                        ForEach((trace.open_source ?? []).filter(\.selected).prefix(3), id: \.repo) { item in
+                            HStack(spacing: 6) {
+                                Image(systemName: "arrow.triangle.branch")
+                                    .font(.caption2)
+                                    .foregroundStyle(.purple)
+                                Text(item.repo)
+                                    .font(.caption)
+                                    .fontWeight(.medium)
+                                Spacer()
+                                Text("Rank \(item.rank) · JD \(item.jd_overlap) · Score \(item.score)")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    .padding(12)
+                    .background(Color(NSColor.controlBackgroundColor).opacity(0.6))
+                    .cornerRadius(8)
+                }
+
+                // 7. Tailored Original Projects
                 if let projs = atsResult?.tailored_projects, !projs.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
                         HStack {
@@ -418,7 +565,7 @@ public struct ATSInspectorView: View {
                                 .foregroundStyle(.secondary)
                         }
 
-                        ForEach(projs, id: \.self) { p in
+                        ForEach(Array(projs.enumerated()), id: \.offset) { _, p in
                             HStack {
                                 Image(systemName: "folder.fill")
                                     .font(.caption2)
@@ -460,7 +607,7 @@ public struct ATSInspectorView: View {
                                 .foregroundStyle(.secondary)
                         }
 
-                        ForEach(foss, id: \.self) { item in
+                        ForEach(Array(foss.enumerated()), id: \.offset) { _, item in
                             HStack {
                                 Image(systemName: "arrow.triangle.branch")
                                     .font(.caption2)
@@ -496,7 +643,7 @@ public struct ATSInspectorView: View {
                             .fontWeight(.bold)
                             .foregroundStyle(.secondary)
 
-                        ForEach(suggestions, id: \.self) { sug in
+                        ForEach(Array(suggestions.enumerated()), id: \.offset) { _, sug in
                             HStack(alignment: .top, spacing: 6) {
                                 Image(systemName: "lightbulb.fill")
                                     .font(.system(size: 9))
@@ -523,10 +670,23 @@ public struct ATSInspectorView: View {
         .sheet(isPresented: $showingDiffSheet) {
             ResumeDiffSheet(application: app, isPresented: $showingDiffSheet)
         }
+        .onChange(of: app.id) { _, _ in
+            newKeywordInput = ""
+        }
     }
 }
 
 // Mini progress row for the 4-pillar breakdown
+private struct ChipButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .contentShape(RoundedRectangle(cornerRadius: 6))
+            .opacity(configuration.isPressed ? 0.72 : 1.0)
+            .scaleEffect(configuration.isPressed ? 0.97 : 1.0)
+            .animation(.easeOut(duration: 0.1), value: configuration.isPressed)
+    }
+}
+
 private struct PillarProgressRow: View {
     let title: String
     let value: Int?

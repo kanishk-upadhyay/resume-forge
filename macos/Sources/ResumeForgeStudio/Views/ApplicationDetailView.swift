@@ -16,8 +16,9 @@ public struct ApplicationDetailView: View {
 
     public var body: some View {
         if let app = app {
-            VStack(spacing: 0) {
-                // Top Control Pane
+            HStack(spacing: 0) {
+                VStack(spacing: 0) {
+                    // Top Control Pane
                 VStack(alignment: .leading, spacing: 10) {
                     // 1. Header Bar: Identity + Status Dropdown + Primary Portal Action
                     HStack(alignment: .center) {
@@ -104,7 +105,11 @@ public struct ApplicationDetailView: View {
                                     if let d = app.effectiveDeadlineDate {
                                         Button(action: {
                                             Task {
-                                                _ = try? await calendarManager.addToAppleCalendar(application: app, deadlineDate: d, isOA: true)
+                                                do {
+                                                    _ = try await calendarManager.addToAppleCalendar(application: app, deadlineDate: d, isOA: true)
+                                                } catch {
+                                                    dataManager.errorMessage = "Apple Calendar sync failed: \(error.localizedDescription)"
+                                                }
                                             }
                                         }) {
                                             Image(systemName: "bell.badge.fill")
@@ -112,6 +117,7 @@ public struct ApplicationDetailView: View {
                                                 .foregroundStyle(.red)
                                         }
                                         .buttonStyle(.plain)
+                                        .contentShape(Rectangle())
                                         .help("Sync 48h/2h alerts to Apple Calendar")
                                     }
                                 }
@@ -150,6 +156,7 @@ public struct ApplicationDetailView: View {
                                         .foregroundStyle(.orange)
                                 }
                                 .buttonStyle(.plain)
+                                .contentShape(Rectangle())
                                 .help("Draft follow-up email")
                             }
                             .padding(.horizontal, 8)
@@ -178,6 +185,7 @@ public struct ApplicationDetailView: View {
                             .cornerRadius(6)
                         }
                         .buttonStyle(.plain)
+                        .contentShape(Rectangle())
                         .help("Set or edit application / assessment deadline")
 
                         // Persisted Confirmation Receipt & Candidate ID (from Browser Hook)
@@ -197,6 +205,7 @@ public struct ApplicationDetailView: View {
                                 .cornerRadius(6)
                             }
                             .buttonStyle(.plain)
+                            .contentShape(Rectangle())
                             .help("Open confirmation receipt in browser")
                         }
 
@@ -219,6 +228,7 @@ public struct ApplicationDetailView: View {
                                 .cornerRadius(6)
                             }
                             .buttonStyle(.plain)
+                            .contentShape(Rectangle())
                             .help("Copy candidate ID to clipboard")
                         }
 
@@ -238,11 +248,14 @@ public struct ApplicationDetailView: View {
 
                             if let pdf = app.resume_used, !pdf.isEmpty {
                                 Button(action: { dataManager.revealPDF(path: pdf) }) {
-                                    Label("Reveal PDF", systemImage: "folder")
+                                    Label(app.isResumeStale ? "Reveal Old PDF" : "Reveal PDF", systemImage: "folder")
                                         .font(.caption)
                                 }
                                 .buttonStyle(.bordered)
-                                .help("Reveal compiled 1-page PDF in macOS Finder")
+                                .disabled(app.isResumeStale)
+                                .help(app.isResumeStale
+                                    ? "PDF is stale. Tailor & Compile before using or revealing it."
+                                    : "Reveal compiled 1-page PDF in macOS Finder")
                             }
 
                             // Calendar Quick-Sync Menu
@@ -250,7 +263,11 @@ public struct ApplicationDetailView: View {
                                 Button("Sync to Apple Calendar") {
                                     let targetDate = app.effectiveDeadlineDate ?? Calendar.current.date(byAdding: .day, value: 3, to: Date())!
                                     Task {
-                                        _ = try? await calendarManager.addToAppleCalendar(application: app, deadlineDate: targetDate, isOA: app.isOAPending || app.oa_deadline != nil)
+                                        do {
+                                            _ = try await calendarManager.addToAppleCalendar(application: app, deadlineDate: targetDate, isOA: app.isOAPending || app.oa_deadline != nil)
+                                        } catch {
+                                            dataManager.errorMessage = "Apple Calendar sync failed: \(error.localizedDescription)"
+                                        }
                                     }
                                 }
                                 Button("Sync to Google Calendar") {
@@ -287,6 +304,7 @@ public struct ApplicationDetailView: View {
                                     .foregroundStyle(.secondary)
                             }
                             .buttonStyle(.plain)
+                            .contentShape(Rectangle())
                         }
                         .padding(.horizontal, 8)
                         .padding(.vertical, 4)
@@ -299,10 +317,92 @@ public struct ApplicationDetailView: View {
 
                 Divider()
 
-                // 3. Embedded Interactive PDFKit Canvas (Full Viewport Height)
+                // 3. Embedded Interactive PDFKit Canvas or Inbound Email Reader
                 ZStack {
-                    if let pdf = app.resume_used, !pdf.isEmpty, FileManager.default.fileExists(atPath: pdf) {
+                    let relatedEmails = dataManager.inboxFeed.filter {
+                        $0.app_id == app.id || $0.company.lowercased() == app.company.lowercased()
+                    }
+                    if app.isResumeStale {
+                        VStack(spacing: 10) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .font(.system(size: 32))
+                                .foregroundStyle(.orange)
+                            Text("Resume is stale")
+                                .font(.headline)
+                            Text("The previous PDF is preserved, but JD, keywords, or repo preferences changed since it was compiled.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.center)
+                                .frame(maxWidth: 430)
+                            Text("Open the ATS Inspector and choose Tailor & Compile.")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(Color(NSColor.underPageBackgroundColor))
+                    } else if let pdf = app.resume_used, !pdf.isEmpty, FileManager.default.fileExists(atPath: pdf) {
                         PDFPreviewView(pdfPath: pdf)
+                    } else if !relatedEmails.isEmpty {
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 12) {
+                                HStack {
+                                    Label("INBOUND EMAIL THREAD (\(relatedEmails.count))", systemImage: "envelope.open.fill")
+                                        .font(.caption)
+                                        .fontWeight(.bold)
+                                        .foregroundStyle(.blue)
+                                    Spacer()
+                                    Text("No PDF compiled for this stage")
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                }
+
+                                ForEach(relatedEmails, id: \.id) { email in
+                                    VStack(alignment: .leading, spacing: 8) {
+                                        HStack {
+                                            Text(email.status.replacingOccurrences(of: "_", with: " "))
+                                                .font(.caption2)
+                                                .fontWeight(.bold)
+                                                .padding(.horizontal, 6)
+                                                .padding(.vertical, 2)
+                                                .background((email.status.uppercased() == "REJECTED" ? Color.red : Color.blue).opacity(0.15))
+                                                .foregroundStyle(email.status.uppercased() == "REJECTED" ? .red : .blue)
+                                                .cornerRadius(4)
+                                            Text(email.subject)
+                                                .font(.subheadline)
+                                                .fontWeight(.semibold)
+                                            Spacer()
+                                            Text(email.date)
+                                                .font(.caption2)
+                                                .foregroundStyle(.secondary)
+                                        }
+
+                                        HStack(spacing: 8) {
+                                            Text("From: \(email.sender)")
+                                                .font(.caption2)
+                                                .foregroundStyle(.secondary)
+                                            if let reason = email.reason, !reason.isEmpty {
+                                                Text("• \(reason)")
+                                                    .font(.caption2)
+                                                    .foregroundStyle(.secondary)
+                                            }
+                                        }
+
+                                        if let bodyText = email.body_preview, !bodyText.isEmpty {
+                                            Divider()
+                                            Text(bodyText)
+                                                .font(.callout)
+                                                .lineSpacing(3)
+                                                .textSelection(.enabled)
+                                        }
+                                    }
+                                    .padding(14)
+                                    .background(Color(NSColor.controlBackgroundColor))
+                                    .cornerRadius(8)
+                                }
+                            }
+                            .padding(16)
+                        }
+                        .background(Color(NSColor.underPageBackgroundColor))
                     } else {
                         VStack(spacing: 12) {
                             Image(systemName: "doc.text.fill")
@@ -320,9 +420,11 @@ public struct ApplicationDetailView: View {
                     }
                 }
             }
-            .inspector(isPresented: $dataManager.showInspector) {
-                ATSInspectorView(app: app)
-                    .inspectorColumnWidth(min: 280, ideal: 330, max: 400)
+                if dataManager.showInspector {
+                    Divider()
+                    ATSInspectorView(app: app)
+                        .frame(minWidth: 300, idealWidth: 340, maxWidth: 380)
+                }
             }
             .sheet(isPresented: $showingDeadlineSheet) {
                 DeadlinePickerSheet(application: app, isPresented: $showingDeadlineSheet)
